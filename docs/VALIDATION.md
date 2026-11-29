@@ -1,3 +1,11 @@
+## 1.1.6 桌面端原生悬浮右键菜单 · 2026-11-29
+
+公开版本 1.1.6，Apple 构建号 1010601，Android versionCode 1001006。
+
+- **桌面端右键与行内「…」升级为紧贴指针的原生悬浮菜单**：新增 `src/context-menu.ts` 并在 `src/library.ts`、`src/main.ts`、`src/native-feel.ts`、`src/native-feel.css` 接入。桌面端右键歌曲行、右键播放舞台或点击行内「…」不再弹出带全屏暗色模糊遮罩的居中大弹窗，改为在鼠标指针旁（或按钮旁）弹出紧凑悬浮菜单（宽约 204–268px、自动按视口边界翻转、深色主题轻提 6% 表面亮度与高光描边、再右键另一首歌一键切换、再点「…」原位收起、支持方向键/Home/End/Esc 导航及滚动/失焦自动关闭）。
+- **高频操作 1 键直达**：悬浮菜单直接内置「立即播放 / 暂停播放」「下一首播放」「加入播放队列」「收藏 / 取消收藏」「下载到本机」「直达歌手 / 专辑」、可编辑歌单单行 4 键排序条（上移 / 下移 / 置顶 / 置底，免开弹窗直接生效）以及播放队列「从队列移除」；仅「加入歌单…」和移除确认平滑衔接 `#library-dialog` 二级视图。移动端保持原生 iOS 底部动作表交互不变。
+- **验证**：本地通过 `npm run format:check`、`npm run build`、`npm test`（37 项）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`（75 项通过 / 0 失败 / 10 项忽略）、`scripts/infrastructure-test.py`（5 项）、`scripts/check-release.mjs`、`gitleaks` 全历史扫描、`tests/native-feel.spec.ts` 连续 3 轮压测及全量 209 项 Playwright 回归（Linux 仅已知 macOS 交通灯留白 1 项失败，其余 207 通过 / 1 跳过），并目视核验暗色桌面右键菜单截图；全量 macOS 回归与 7 平台安装包由 GitHub Actions CI 完成。
+
 ## 1.1.5 原生质感三轮深度复验与 iOS 细节加固 · 2026-11-29
 
 公开版本 1.1.5，Apple 构建号 1010501，Android versionCode 1001005。

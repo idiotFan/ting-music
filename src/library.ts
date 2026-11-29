@@ -2,6 +2,12 @@ import { MOTION, animateContent, openDialog, closeDialog } from "./motion";
 import { songKey, uniqueSongs, formatTime } from "./model.mjs";
 import { songArtists } from "./catalog-model.mjs";
 import { changes, type Batch } from "./library-sync-model";
+import { mobileDevice } from "./platform";
+import {
+  openContextMenu,
+  type ContextMenuItem,
+  type MenuAnchor,
+} from "./context-menu";
 import {
   isLocalSong,
   localMembers,
@@ -595,6 +601,18 @@ type Options = {
   selected: () => Playlist | undefined;
   /** Puts a song straight after the playing one. */
   playNext?: (song: Song) => void;
+  /** Starts playing (or toggles pause on) the target song immediately. */
+  playNow?: (song: Song) => void;
+  /** Whether the target song is currently actively playing. */
+  isPlayingSong?: (song: Song) => boolean;
+  /** Appends a song to the end of the playback queue. */
+  enqueue?: (song: Song) => void;
+  /** Checks / toggles local favorite state for a song. */
+  isFavorite?: (song: Song) => boolean;
+  toggleFavorite?: (song: Song) => void;
+  /** Removes a song from the playback queue when browsing the queue view. */
+  inQueue?: () => boolean;
+  removeFromQueue?: (song: Song) => void;
   /** Queues a song for download (desktop and phones, not the browser). */
   download?: (song: Song) => void;
   /** Opens the artist (by credit index) or album page of a song. */
@@ -668,6 +686,24 @@ export function setupLibrary(o: Options) {
       status.remove();
       buttons.forEach((b, i) => (b.disabled = states[i]));
       error(e);
+    }
+  }
+  /** Runs an instant playlist mutation (e.g. reorder from desktop context menu) without opening a modal. */
+  async function runDirect(
+    fn: () => Promise<void>,
+    message: string,
+    p?: Playlist,
+  ) {
+    if (working) return;
+    working = true;
+    try {
+      await fn();
+      working = false;
+      o.toast(message);
+      await o.changed(p);
+    } catch (e) {
+      working = false;
+      o.toast(e instanceof Error ? e.message : String(e));
     }
   }
   async function allTracks(p: Playlist) {
@@ -963,12 +999,202 @@ export function setupLibrary(o: Options) {
         ? "仅显示自己创建的歌单。"
         : "暂无可编辑歌单，可新建本机歌单或先登录账号。";
   }
-  function songMenu(song: Song) {
+  function confirmForget(song: Song, p: Playlist | undefined) {
+    screen(
+      "移除本地音乐",
+      `<p class="summary">将「${esc(song.name)}」从本地音乐库和所有本机歌单中移除。文件本身不会被删除。</p><button id="confirm-forget" class="primary">确认移除</button>`,
+    );
+    q("#confirm-forget").onclick = () =>
+      void write(
+        async () => {
+          removeLocal(songKey(song));
+          window.dispatchEvent(new Event("ting:library-change"));
+        },
+        "已从本地音乐库移除",
+        p,
+      );
+  }
+  function confirmRemove(song: Song, p: Playlist) {
+    screen(
+      "移除歌曲",
+      `<p class="summary">将「${esc(song.name)}」从「${esc(p.name)}」移除${p.internal ? "" : "，同步到" + playlistLabel(p)}。当前播放队列不变。</p><button id="confirm-remove" class="primary">确认移除</button>`,
+    );
+    q("#confirm-remove").onclick = () =>
+      void write(() => edit(p, song, "remove"), "已从歌单移除", p);
+  }
+  function songMenu(song: Song, anchor?: MenuAnchor) {
     const p = o.selected();
     const editable = !!p?.owned;
+    const sourceText = isLocalSong(song)
+      ? "本地音乐"
+      : song.source === "qq"
+        ? "QQ音乐"
+        : "网易云";
+
+    // Desktop: compact native floating context menu anchored right at the
+    // mouse cursor (right-click) or trigger button (…), never a dimmed modal.
+    if (!mobileDevice) {
+      const items: ContextMenuItem[] = [
+        { kind: "header", label: `${song.name} · ${sourceText}` },
+      ];
+      if (o.playNow && !song.missing) {
+        const playingThis = !!o.isPlayingSong?.(song);
+        items.push({
+          kind: "action",
+          id: "song-play",
+          label: playingThis ? "暂停播放" : "立即播放",
+          iconName: playingThis ? "Pause" : "Play",
+          onSelect: () => o.playNow?.(song),
+        });
+      }
+      if (o.playNext && !song.missing) {
+        items.push({
+          kind: "action",
+          id: "song-next",
+          label: "下一首播放",
+          iconName: "ListStart",
+          onSelect: () => o.playNext?.(song),
+        });
+      }
+      if (o.enqueue && !song.missing && !o.inQueue?.()) {
+        items.push({
+          kind: "action",
+          id: "song-enqueue",
+          label: "加入播放队列",
+          iconName: "ListPlus",
+          onSelect: () => o.enqueue?.(song),
+        });
+      }
+      if (o.toggleFavorite) {
+        const fav = !!o.isFavorite?.(song);
+        items.push({
+          kind: "action",
+          id: "song-fav",
+          label: fav ? "取消收藏" : "收藏",
+          iconName: "Heart",
+          checked: fav,
+          onSelect: () => o.toggleFavorite?.(song),
+        });
+      }
+
+      items.push({ kind: "separator" });
+      items.push({
+        kind: "action",
+        id: "song-add",
+        label: "加入歌单…",
+        iconName: "Library",
+        onSelect: () => void choose(song),
+      });
+      if (o.download && !isLocalSong(song) && !song.localUrl) {
+        items.push({
+          kind: "action",
+          id: "song-download",
+          label: "下载到本机",
+          iconName: "Download",
+          onSelect: () => o.download?.(song),
+        });
+      }
+
+      if (o.browse && !song.localUrl?.startsWith("blob:")) {
+        const artists = songArtists(song).slice(0, 3);
+        if (artists.length || song.album) {
+          items.push({ kind: "separator" });
+          artists.forEach((a, i) => {
+            items.push({
+              kind: "action",
+              label: `歌手 · ${a.name}`,
+              iconName: "UserRound",
+              attrs: { "data-browse": String(i) },
+              onSelect: () => o.browse?.(song, { artist: i }),
+            });
+          });
+          if (song.album) {
+            items.push({
+              kind: "action",
+              label: `专辑 · ${song.album}`,
+              iconName: "Disc3",
+              attrs: { "data-browse": "album" },
+              onSelect: () => o.browse?.(song, "album"),
+            });
+          }
+        }
+      }
+
+      const hasManage =
+        editable ||
+        (!!o.inQueue?.() && !!o.removeFromQueue) ||
+        isLocalSong(song);
+      if (hasManage) {
+        items.push({ kind: "separator" });
+        if (editable) {
+          const orderNote =
+            p!.source === "qq" && !p!.internal
+              ? "调整顺序 · 仅本机"
+              : p!.internal
+                ? "调整顺序 · 本机歌单"
+                : "调整顺序 · 同步网易云";
+          const moveMsg =
+            p!.source === "qq" && !p!.internal
+              ? "已保存本机顺序"
+              : "已调整歌单顺序";
+          items.push({
+            kind: "inline-group",
+            caption: orderNote,
+            items: [
+              ["up", "上移"],
+              ["down", "下移"],
+              ["top", "置顶"],
+              ["bottom", "置底"],
+            ].map(([action, label]) => ({
+              label,
+              attrs: { "data-move": action },
+              onSelect: () =>
+                void runDirect(() => edit(p!, song, action), moveMsg, p),
+            })),
+          });
+          items.push({
+            kind: "action",
+            id: "song-remove",
+            label: "从此歌单移除…",
+            iconName: "Trash2",
+            danger: true,
+            onSelect: () => confirmRemove(song, p!),
+          });
+        }
+        if (o.inQueue?.() && o.removeFromQueue) {
+          items.push({
+            kind: "action",
+            id: "song-queue-remove",
+            label: "从队列移除",
+            iconName: "Trash2",
+            danger: true,
+            onSelect: () => o.removeFromQueue?.(song),
+          });
+        }
+        if (isLocalSong(song)) {
+          items.push({
+            kind: "action",
+            id: "song-forget",
+            label: "从本地音乐库移除…",
+            iconName: "Trash2",
+            danger: true,
+            onSelect: () => confirmForget(song, p),
+          });
+        }
+      }
+
+      openContextMenu(
+        anchor ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 },
+        items,
+        `${song.name} 快捷操作`,
+      );
+      return;
+    }
+
+    // Mobile: native iOS bottom Action Sheet with swipe-down dismissal.
     screen(
       song.name,
-      `<p class="summary">${esc(song.artist)} · ${isLocalSong(song) ? "本地音乐" : song.source === "qq" ? "QQ音乐" : "网易云"}</p><div class="library-actions"><button id="song-add" class="outline">加入歌单…</button>${o.playNext && !song.missing ? '<button id="song-next" class="outline">下一首播放</button>' : ""}${o.download && !isLocalSong(song) && !song.localUrl ? '<button id="song-download" class="outline">下载到本机</button>' : ""}${
+      `<p class="summary">${esc(song.artist)} · ${sourceText}</p><div class="library-actions"><button id="song-add" class="outline">加入歌单…</button>${o.playNext && !song.missing ? '<button id="song-next" class="outline">下一首播放</button>' : ""}${o.download && !isLocalSong(song) && !song.localUrl ? '<button id="song-download" class="outline">下载到本机</button>' : ""}${
         o.browse && !song.localUrl?.startsWith("blob:")
           ? `<div class="browse-actions">${songArtists(song)
               .map((a) => a.name)
@@ -1022,30 +1248,9 @@ export function setupLibrary(o: Options) {
         }),
     );
     if (isLocalSong(song))
-      q("#song-forget").onclick = () => {
-        screen(
-          "移除本地音乐",
-          `<p class="summary">将「${esc(song.name)}」从本地音乐库和所有本机歌单中移除。文件本身不会被删除。</p><button id="confirm-forget" class="primary">确认移除</button>`,
-        );
-        q("#confirm-forget").onclick = () =>
-          void write(
-            async () => {
-              removeLocal(songKey(song));
-              window.dispatchEvent(new Event("ting:library-change"));
-            },
-            "已从本地音乐库移除",
-            p,
-          );
-      };
+      q("#song-forget").onclick = () => confirmForget(song, p);
     if (editable) {
-      q("#song-remove").onclick = () => {
-        screen(
-          "移除歌曲",
-          `<p class="summary">将「${esc(song.name)}」从「${esc(p!.name)}」移除${p!.internal ? "" : "，同步到" + playlistLabel(p!)}。当前播放队列不变。</p><button id="confirm-remove" class="primary">确认移除</button>`,
-        );
-        q("#confirm-remove").onclick = () =>
-          void write(() => edit(p!, song, "remove"), "已从歌单移除", p);
-      };
+      q("#song-remove").onclick = () => confirmRemove(song, p!);
       dialog
         .querySelectorAll<HTMLButtonElement>("[data-move]")
         .forEach(

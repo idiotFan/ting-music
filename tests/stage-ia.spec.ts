@@ -376,11 +376,12 @@ test("desktop right-click opens song menu, and vinyl & theater stage modes work 
   await page.setViewportSize({ width: 1440, height: 860 });
   await desktopFixture(page);
 
-  // Right-click a song row opens the song action menu.
+  // Right-click a song row opens a compact floating context menu near the cursor (no modal dialog).
   await page.locator(".song-row").first().click({ button: "right" });
-  await expect(page.locator("#library-dialog")).toBeVisible();
-  await page.locator("#library-close").click();
+  await expect(page.locator("#song-context-menu")).toBeVisible();
   await expect(page.locator("#library-dialog")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#song-context-menu")).toBeHidden();
 
   // Play track & open lyrics to verify ambient stage + Hi-Fi console + lyrics.
   await page.locator(".song-row").first().dblclick();

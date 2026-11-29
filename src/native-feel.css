@@ -226,6 +226,181 @@ html:not(.mobile-device) .settings-body::-webkit-scrollbar-thumb:hover {
   stroke-width: 2.4;
 }
 
+/* Desktop Floating Context Menu (cursor-anchored, zero modal backdrop) */
+.native-context-menu {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 204px;
+  max-width: 268px;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 11px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, var(--line));
+  box-shadow:
+    0 16px 40px rgb(0 0 0 / 0.18),
+    0 3px 10px rgb(0 0 0 / 0.08),
+    inset 0 1px 0 var(--bevel-light);
+  animation: native-ctx-in 95ms var(--e-enter) both;
+}
+
+:root:is(
+    [data-theme="midnight"],
+    [data-theme="forest"],
+    [data-theme="graphite"]
+  )
+  :is(.native-context-menu, .native-select-popover) {
+  background: color-mix(in srgb, #ffffff 6%, var(--surface));
+  border-color: rgb(255 255 255 / 0.14);
+  box-shadow:
+    0 20px 50px rgb(0 0 0 / 0.52),
+    0 4px 14px rgb(0 0 0 / 0.3),
+    inset 0 0.5px 0 rgb(255 255 255 / 0.12);
+}
+
+@keyframes native-ctx-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ctx-header {
+  padding: 4px 9px 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.ctx-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: color-mix(in srgb, var(--ink) 9%, var(--line));
+  flex-shrink: 0;
+}
+
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 29px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.25;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color 60ms ease;
+}
+
+.ctx-item:hover,
+.ctx-item:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+  outline: none;
+}
+
+.ctx-item.is-danger {
+  color: var(--error);
+}
+.ctx-item.is-danger:hover,
+.ctx-item.is-danger:focus-visible {
+  background: var(--error);
+  color: #ffffff;
+}
+
+.ctx-icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.ctx-item:hover .ctx-icon,
+.ctx-item:focus-visible .ctx-icon {
+  opacity: 1;
+}
+.ctx-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.9;
+}
+
+.ctx-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-check {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ctx-check svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.3;
+}
+
+.ctx-inline-wrap {
+  padding: 2px 6px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ctx-caption {
+  padding: 2px 3px 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-inline-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.ctx-pill {
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  transition: background-color 60ms ease;
+}
+.ctx-pill:hover,
+.ctx-pill:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+  outline: none;
+}
+
 /* iOS Action Sheet for <select> controls */
 .native-select-sheet {
   position: fixed;
@@ -799,7 +974,8 @@ nav button .nav-icon {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .native-select-popover {
+  .native-select-popover,
+  .native-context-menu {
     animation: none;
   }
   .outline:active,

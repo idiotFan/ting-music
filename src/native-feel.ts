@@ -35,7 +35,7 @@ function isEditable(node: EventTarget | null): boolean {
 
 type NativeFeelOptions = {
   onSongLongPress?: (key: string) => void;
-  onCurrentSongMenu?: () => void;
+  onCurrentSongMenu?: (pos: { x: number; y: number }) => void;
   onCloseLyrics?: () => void;
   isSelecting?: () => boolean;
 };
@@ -62,23 +62,23 @@ export function setupNativeFeel(opts: NativeFeelOptions = {}): void {
 
   // 2. Suppress default WebView context menu ("Reload / Inspect / Copy Image")
   // everywhere except editable text inputs; allow right-clicking the desktop stage
-  // to open the current track's menu.
-  if (isTauri()) {
-    document.addEventListener("contextmenu", (e) => {
-      if (e.defaultPrevented) return;
-      if (isEditable(e.target)) return;
+  // to open the current track's floating context menu at the cursor.
+  document.addEventListener("contextmenu", (e) => {
+    if (e.defaultPrevented) return;
+    if (isEditable(e.target)) return;
+    if (
+      !mobileDevice &&
+      opts.onCurrentSongMenu &&
+      e.target instanceof Element &&
+      e.target.closest(".now-panel") &&
+      !e.target.closest("button, input, select")
+    ) {
       e.preventDefault();
-      if (
-        !mobileDevice &&
-        opts.onCurrentSongMenu &&
-        e.target instanceof Element &&
-        e.target.closest(".now-panel") &&
-        !e.target.closest("button, input, select")
-      ) {
-        opts.onCurrentSongMenu();
-      }
-    });
-  }
+      opts.onCurrentSongMenu({ x: e.clientX, y: e.clientY });
+      return;
+    }
+    if (isTauri()) e.preventDefault();
+  });
 
   // 3. macOS / desktop native inactive window dimming when window loses focus.
   if (isTauri() && !mobileDevice) {

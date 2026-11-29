@@ -190,15 +190,60 @@ test("macOS native feel: unselectable UI, editable whitelist, native cursors, co
   await expect(popover).toBeHidden();
   await expect(page.locator("#quality")).toHaveValue("lossless");
 
-  // 6. Right-clicking .now-panel when a song is playing opens the current song menu.
+  // 6. Right-clicking a song row opens a compact cursor-anchored floating menu (NOT modal #library-dialog),
+  // right-clicking another row switches directly in 1 click, and 1-click actions execute without any dialog.
+  const firstRowBox = (await page.locator(".song-row").first().boundingBox())!;
+  const clickX = Math.round(firstRowBox.x + 120);
+  const clickY = Math.round(firstRowBox.y + firstRowBox.height / 2);
+  await page.mouse.click(clickX, clickY, { button: "right" });
+  const ctxMenu = page.locator("#song-context-menu");
+  await expect(ctxMenu).toBeVisible();
+  await expect(page.locator("#library-dialog")).toBeHidden();
+  const ctxBox = (await ctxMenu.boundingBox())!;
+  expect(ctxBox.width).toBeLessThan(300);
+  expect(Math.abs(ctxBox.x - clickX)).toBeLessThan(280);
+  expect(Math.abs(ctxBox.y - clickY)).toBeLessThan(360);
+  await page.waitForTimeout(140);
+  await page.screenshot({ path: "work/desktop-context-menu-dark.png" });
+
+  // Right-clicking a second song row moves the menu directly in 1 click.
+  await page.locator(".song-row").nth(1).click({ button: "right" });
+  await expect(ctxMenu).toBeVisible();
+  await expect(ctxMenu).toContainText("质感测试曲目 2");
+
+  // 1-click favorite works straight from the floating menu without opening any modal.
+  await ctxMenu.locator("#song-fav").click();
+  await expect(ctxMenu).toBeHidden();
+  await expect(page.locator("#fav-count")).toHaveText("1");
+
+  // Clicking the row's ellipsis button anchors the floating menu and toggles closed on second click.
+  const ellipsisBtn = page.locator("[data-song-menu]").first();
+  await ellipsisBtn.click();
+  await expect(ctxMenu).toBeVisible();
+  await ellipsisBtn.click();
+  await expect(ctxMenu).toBeHidden();
+
+  // Clicking "加入歌单…" hands off cleanly to #library-dialog playlist picker.
+  await page.locator(".song-row").first().click({ button: "right" });
+  await ctxMenu.locator("#song-add").click();
+  await expect(ctxMenu).toBeHidden();
+  await expect(page.locator("#library-dialog")).toBeVisible();
+  await expect(page.locator("#library-title")).toHaveText("加入歌单");
+  await page.locator("#library-close").click();
+  await expect(page.locator("#library-dialog")).toBeHidden();
+
+  // 7. Right-clicking .now-panel when a song is playing opens the floating menu at the cursor with "暂停播放".
   await page.locator(".song-row").first().dblclick();
   await expect(page.locator("body")).toHaveAttribute(
     "data-playback",
     "playing",
   );
   await page.locator("#now-cover").click({ button: "right" });
-  await expect(page.locator("#library-dialog")).toBeVisible();
-  await page.locator("#library-close").click();
+  await expect(ctxMenu).toBeVisible();
+  await expect(page.locator("#library-dialog")).toBeHidden();
+  await expect(ctxMenu.locator("#song-play")).toContainText("暂停播放");
+  await page.keyboard.press("Escape");
+  await expect(ctxMenu).toBeHidden();
 });
 
 test("iPhone native feel: icon Tab Bar, haptics, long-press song sheet, swipe-down dismiss, custom action sheet, tap-header scroll-top, and expandable full-screen Now Playing stage", async ({

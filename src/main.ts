@@ -512,6 +512,32 @@ const library = setupLibrary({
   account: accountKey,
   sources: signedInSources,
   selected: () => (view === "playlist" ? selectedPlaylist : undefined),
+  playNow: (song) => {
+    if (current && songKey(current) === songKey(song)) toggle();
+    else playSelection(song);
+  },
+  isPlayingSong: (song) =>
+    !!current && songKey(current) === songKey(song) && !audio.paused,
+  enqueue: (song) => {
+    queueFillSerial++;
+    queueExpected = 0;
+    playbackQueue.append([song]);
+    save();
+    if (view === "queue") renderSongs();
+    else syncCounts();
+    toast("已加入播放队列");
+  },
+  isFavorite: (song) => favoriteKeys.has(songKey(song)),
+  toggleFavorite: (song) => toggleFavorite(song),
+  inQueue: () => view === "queue",
+  removeFromQueue: (song) => {
+    queueFillSerial++;
+    queueExpected = 0;
+    playbackQueue.remove(songKey(song));
+    syncAudioLoop();
+    save();
+    renderSongs();
+  },
   download: isTauri()
     ? (song) => {
         if (downloadQueue.enqueue([song]))
@@ -2413,7 +2439,7 @@ document.addEventListener("click", (e) => {
   const menu = el.closest<HTMLElement>("[data-song-menu]");
   if (menu) {
     const song = songByKey(menu.dataset.songMenu);
-    if (song) library.songMenu(song);
+    if (song) library.songMenu(song, menu);
     return;
   }
   const action = el.closest<HTMLElement>(
@@ -2479,7 +2505,7 @@ document.addEventListener("click", (e) => {
   if (el.closest("#empty-import")) pickLocalFiles();
 });
 if (!mobileDevice) {
-  // Desktop right-click on any song row opens its action sheet directly.
+  // Desktop right-click on any song row opens a compact floating context menu at the cursor.
   document.addEventListener("contextmenu", (e) => {
     const row = (e.target as HTMLElement).closest<HTMLElement>(
       ".song-row[data-song]",
@@ -2489,7 +2515,7 @@ if (!mobileDevice) {
     if (!song) return;
     e.preventDefault();
     selectSong(songKey(song));
-    library.songMenu(song);
+    library.songMenu(song, { x: e.clientX, y: e.clientY });
   });
   // Hardware mouse back side button returns from detail views.
   window.addEventListener("mouseup", (e) => {
@@ -2982,8 +3008,8 @@ setupNativeFeel({
     const song = songByKey(key);
     if (song) library.songMenu(song);
   },
-  onCurrentSongMenu: () => {
-    if (current) library.songMenu(current);
+  onCurrentSongMenu: (pos) => {
+    if (current) library.songMenu(current, pos);
   },
   onCloseLyrics: () => {
     if (!$("#lyrics-panel").hidden) void lyricFollower.setOpen(false);

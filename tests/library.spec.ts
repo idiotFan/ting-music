@@ -215,7 +215,7 @@ test("QQ local ordering includes all 137 songs, persists and can restore platfor
   await openList(page, "qq:88");
   await expect(page.locator(".song-row")).toHaveCount(100);
   await menu(page, "qq:1");
-  await expect(page.locator("#library-dialog")).toContainText("仅本机");
+  await expect(page.locator("#song-context-menu")).toContainText("仅本机");
   await page.locator('[data-move="bottom"]').click();
   await expect(page.locator(".song-row")).toHaveCount(137);
   await expect(page.locator(".song-row").last()).toHaveAttribute(

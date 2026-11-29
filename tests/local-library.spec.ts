@@ -78,7 +78,7 @@ test("imported files are remembered, join favorites and local playlists, and sta
   await page.locator('[data-favorite="local:-101"]').click();
   await expect(page.locator("#fav-count")).toHaveText("1");
   await page.locator('[data-song-menu="local:-102"]').click();
-  await expect(page.locator("#library-dialog")).toContainText("本地音乐");
+  await expect(page.locator("#song-context-menu")).toContainText("本地音乐");
   await page.locator("#song-add").click();
   await expect(page.locator(".target-filters")).toBeHidden();
   await page.locator("#create-and-add").click();
