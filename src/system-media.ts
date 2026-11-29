@@ -3,12 +3,43 @@ import { listen } from "@tauri-apps/api/event";
 import { platform } from "./platform";
 import { createNativeSession } from "./native-media-session.mjs";
 
+export function webMediaBackend(degraded = false) {
+  return {
+    degraded,
+    session: navigator.mediaSession,
+    metadata: (value: MediaMetadataInit) => {
+      const current = navigator.mediaSession?.metadata;
+      if (!current) return new MediaMetadata(value);
+      // Replacing the entire object makes WebKit discard its decoded artwork.
+      // Update text in place and leave the displayed image until it changes.
+      for (const key of ["title", "artist", "album"] as const)
+        if (current[key] !== (value[key] ?? ""))
+          current[key] = value[key] ?? "";
+      const images = value.artwork ?? [];
+      if (
+        current.artwork.length !== images.length ||
+        images.some((image, i) =>
+          (["src", "sizes", "type"] as const).some(
+            (key) => (current.artwork[i][key] ?? "") !== (image[key] ?? ""),
+          ),
+        )
+      )
+        current.artwork = images;
+      return current;
+    },
+  };
+}
+
+/** Whether this platform initializes an out-of-webview native media backend. */
+export const needsNativeMediaBackend = () =>
+  isTauri() && !platform.ios && !platform.mac;
+
 export async function systemMediaBackend() {
   let degraded = false;
   // WKWebView owns the actual HTMLAudioElement session in its media process.
   // Publishing a second MPNowPlayingInfoCenter in the host cannot take it over.
   // Keep Apple metadata and commands on that real audio session.
-  if (isTauri() && !platform.ios && !platform.mac) {
+  if (needsNativeMediaBackend()) {
     let unlisten: (() => void) | undefined;
     const session = createNativeSession({
       update: (snapshot: unknown) =>
@@ -51,35 +82,16 @@ export async function systemMediaBackend() {
         },
         { once: true },
       );
-      return { session, metadata: (value: MediaMetadataInit) => value };
+      return {
+        degraded: false,
+        session,
+        metadata: (value: MediaMetadataInit) => value,
+      };
     } catch {
       unlisten?.();
       session.dispose();
       degraded = true;
     }
   }
-  return {
-    degraded,
-    session: navigator.mediaSession,
-    metadata: (value: MediaMetadataInit) => {
-      const current = navigator.mediaSession?.metadata;
-      if (!current) return new MediaMetadata(value);
-      // Replacing the entire object makes WebKit discard its decoded artwork.
-      // Update text in place and leave the displayed image until it changes.
-      for (const key of ["title", "artist", "album"] as const)
-        if (current[key] !== (value[key] ?? ""))
-          current[key] = value[key] ?? "";
-      const images = value.artwork ?? [];
-      if (
-        current.artwork.length !== images.length ||
-        images.some((image, i) =>
-          (["src", "sizes", "type"] as const).some(
-            (key) => (current.artwork[i][key] ?? "") !== (image[key] ?? ""),
-          ),
-        )
-      )
-        current.artwork = images;
-      return current;
-    },
-  };
+  return webMediaBackend(degraded);
 }

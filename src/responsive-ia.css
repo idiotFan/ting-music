@@ -27,9 +27,7 @@ main > .section-top {
 }
 main.main-scrolled > .section-top {
   border-bottom-color: var(--line);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 5%, transparent);
 }
 main > .section-top ~ .main-scroll {

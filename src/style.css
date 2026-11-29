@@ -3371,8 +3371,7 @@ label.setting-row {
   gap: 10px;
   padding: 10px 14px;
   border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--surface) 98%, transparent);
 }
 #selection-bar[hidden] {
   display: none;

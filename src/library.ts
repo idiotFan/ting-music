@@ -266,6 +266,43 @@ export function syncDevice(): string | undefined {
 export function pendingLibraryChanges(): Batch[] {
   return [...pending];
 }
+function sameSongMeta(a: Song, b: Song): boolean {
+  return (
+    a.id === b.id &&
+    (a.source || "netease") === (b.source || "netease") &&
+    a.name === b.name &&
+    a.artist === b.artist &&
+    a.album === b.album &&
+    a.cover === b.cover &&
+    a.duration === b.duration &&
+    a.fee === b.fee &&
+    a.mid === b.mid &&
+    a.albumId === b.albumId &&
+    a.albumMid === b.albumMid &&
+    a.quality === b.quality &&
+    a.gain === b.gain
+  );
+}
+function samePlaylists(a: SavedPlaylist[], b: SavedPlaylist[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i],
+      y = b[i];
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.cover !== y.cover ||
+      x.trackCount !== y.trackCount ||
+      x.songs.length !== y.songs.length
+    )
+      return false;
+    for (let j = 0; j < x.songs.length; j++) {
+      if (!sameSongMeta(x.songs[j], y.songs[j])) return false;
+    }
+  }
+  return true;
+}
 export function acceptSyncLibrary(
   playlists: SavedPlaylist[],
   ack: string[],
@@ -289,8 +326,11 @@ export function acceptSyncLibrary(
   // An edit made while IPC was in flight must be acknowledged in a later pass
   // before replacing the UI snapshot with the merged native state.
   const next = remaining.length ? internal : playlists;
-  const changed = JSON.stringify(next) !== JSON.stringify(internal);
-  persist(next, remaining, device);
+  const changed = !samePlaylists(next, internal);
+  const outboxChanged = remaining.length !== pending.length;
+  if (changed || outboxChanged || device !== backendDevice) {
+    persist(next, remaining, device);
+  }
   backendDevice = device;
   pending = remaining;
   internal = next;

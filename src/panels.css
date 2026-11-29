@@ -181,8 +181,7 @@ body.float-lyrics {
   border: 1px solid transparent;
   transition:
     background 180ms ease-out,
-    border-color 180ms ease-out,
-    backdrop-filter 180ms ease-out;
+    border-color 180ms ease-out;
   text-align: center;
 }
 .float-strip:hover:not(.locked .float-strip) {

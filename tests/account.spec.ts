@@ -780,7 +780,11 @@ test("selecting within a large queue only updates the changed rows", async ({
   });
   await page.reload();
   await page.locator('[data-view="queue"]').click();
-  await expect(page.locator(".song-row")).toHaveCount(5000);
+  await expect(page.locator("#songs")).toHaveAttribute("data-virtual", "1");
+  await expect(page.locator("#result-count")).toHaveText(" / 5000");
+  const mountedRows = await page.locator(".song-row").count();
+  expect(mountedRows).toBeGreaterThan(5);
+  expect(mountedRows).toBeLessThan(80);
   const mutations = await page.evaluate(async () => {
     const box = document.querySelector("#songs")!;
     const changes: MutationRecord[] = [];

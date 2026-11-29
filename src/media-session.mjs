@@ -1,10 +1,20 @@
 // One owner for system metadata. Artwork is serialized and guarded by a track
 // generation so a slow response can never put the previous cover on a new song.
 export function createMediaSession(audio, options) {
-  const { session, metadata, loadArtwork, fallbackArtwork } = options;
+  let { session, metadata } = options;
+  const { loadArtwork } = options;
+  let resolvedFallback;
+  const getFallback = () => {
+    if (resolvedFallback !== undefined) return resolvedFallback;
+    resolvedFallback =
+      typeof options.fallbackArtwork === "function"
+        ? options.fallbackArtwork()
+        : options.fallbackArtwork;
+    return resolvedFallback;
+  };
   let track = null,
     generation = 0,
-    artwork = fallbackArtwork;
+    artwork = null;
   let stopped = false;
   let active = false,
     fetching = false,
@@ -20,9 +30,10 @@ export function createMediaSession(audio, options) {
   function publish() {
     if (!session) return;
     safely(() => {
+      const image = artwork ?? getFallback();
       if (
         published?.generation === generation &&
-        published.artwork === artwork &&
+        published.artwork === image &&
         session.metadata === published.value
       )
         return;
@@ -33,11 +44,11 @@ export function createMediaSession(audio, options) {
               title: track.name,
               artist: track.artist,
               album: track.album,
-              artwork: artwork ? [artwork] : [],
+              artwork: image ? [image] : [],
             })
           : null;
       if (session.metadata !== value) session.metadata = value;
-      published = { generation, artwork, value };
+      published = { generation, artwork: image, value };
     });
   }
   function state() {
@@ -87,7 +98,7 @@ export function createMediaSession(audio, options) {
           /* A confirmed failure replaces the temporary preceding cover. */
         }
         if (request.generation === generation && active) {
-          artwork = image || fallbackArtwork;
+          artwork = image || getFallback();
           publish();
           state();
         }
@@ -128,7 +139,7 @@ export function createMediaSession(audio, options) {
     active = false;
     stopped = false;
     track = null;
-    artwork = fallbackArtwork;
+    artwork = null;
     publish();
     state();
   }
@@ -139,7 +150,7 @@ export function createMediaSession(audio, options) {
     track = song;
     // Keep the displayed image while the next one loads. Publishing a fallback
     // here produces a visible app-logo flash in the system media panel.
-    if (!song.cover) artwork = fallbackArtwork;
+    if (!song.cover) artwork = getFallback();
     requested = song.cover ? { generation, url: song.cover } : null;
     publish();
     state();
@@ -186,12 +197,22 @@ export function createMediaSession(audio, options) {
       safely(() => session?.setActionHandler(name, handler));
   }
   registerActions();
+  function setBackend(next) {
+    session = next.session;
+    metadata = next.metadata;
+    published = null;
+    registerActions();
+    publish();
+    state();
+    if (session && requested) void fetchArtwork();
+  }
   return {
     get active() {
       return active;
     },
     select,
     clear,
+    setBackend,
     refresh: () => {
       publish();
       state();

@@ -410,10 +410,12 @@ test("desktop right-click opens song menu, and vinyl & theater stage modes work 
     const img = cover.querySelector("img");
     return {
       varDeg: cover.style.getPropertyValue("--vinyl-deg").trim(),
+      inlineRotate: img ? img.style.rotate : "",
       computedRotate: img ? getComputedStyle(img).rotate : "",
     };
   });
-  expect(parseFloat(pausedState.varDeg)).toBeGreaterThan(1);
+  expect(pausedState.varDeg).toBe("");
+  expect(parseFloat(pausedState.inlineRotate)).toBeGreaterThan(1);
   expect(parseFloat(pausedState.computedRotate)).toBeGreaterThan(1);
   await page.locator("#toggle").click();
   await expect(page.locator("body")).toHaveAttribute(
@@ -556,25 +558,31 @@ test("adversarial stress pass 2: rapid vinyl/theater toggles, brand exit, track 
   await expect(page.locator("body")).toHaveClass(/stage-vinyl/);
   await page.waitForTimeout(600);
 
-  const degBeforeSkip = await page
-    .locator("#now-cover")
-    .evaluate((el) =>
-      parseFloat(el.style.getPropertyValue("--vinyl-deg") || "0"),
-    );
-  expect(degBeforeSkip).toBeGreaterThan(2);
+  const degBeforeSkip = await page.locator("#now-cover").evaluate((el) => {
+    const img = el.querySelector("img");
+    return {
+      varDeg: el.style.getPropertyValue("--vinyl-deg").trim(),
+      deg: parseFloat(img ? img.style.rotate || "0" : "0"),
+    };
+  });
+  expect(degBeforeSkip.varDeg).toBe("");
+  expect(degBeforeSkip.deg).toBeGreaterThan(2);
 
-  // Skip to next track while Vinyl is spinning: cover crossfades while --vinyl-deg continues smoothly.
+  // Skip to next track while Vinyl is spinning: cover crossfades while direct rotate continues smoothly.
   await page.locator("#next").click();
   await expect(page.locator("#now-name")).toContainText("流光曲目 2");
   await page.waitForTimeout(450);
-  const degAfterSkip = await page
-    .locator("#now-cover")
-    .evaluate((el) =>
-      parseFloat(el.style.getPropertyValue("--vinyl-deg") || "0"),
-    );
-  expect(degAfterSkip).toBeGreaterThan(2);
+  const degAfterSkip = await page.locator("#now-cover").evaluate((el) => {
+    const img = el.querySelector("img");
+    return {
+      varDeg: el.style.getPropertyValue("--vinyl-deg").trim(),
+      deg: parseFloat(img ? img.style.rotate || "0" : "0"),
+    };
+  });
+  expect(degAfterSkip.varDeg).toBe("");
+  expect(degAfterSkip.deg).toBeGreaterThan(2);
 
-  // Switch back to square mode: --vinyl-deg is cleared and cover transform is clean ("none").
+  // Switch back to square mode: rotate is cleared and cover transform is clean ("none").
   await page.locator("#stage-vinyl-toggle").click();
   await expect(page.locator("body")).not.toHaveClass(/stage-vinyl/);
   await page.waitForTimeout(350);
@@ -582,11 +590,13 @@ test("adversarial stress pass 2: rapid vinyl/theater toggles, brand exit, track 
     const img = cover.querySelector("img");
     return {
       varDeg: cover.style.getPropertyValue("--vinyl-deg").trim(),
+      inlineRotate: img ? img.style.rotate : "",
       transform: img ? getComputedStyle(img).transform : "none",
       rotate: img ? getComputedStyle(img).rotate : "none",
     };
   });
   expect(squareState.varDeg).toBe("");
+  expect(squareState.inlineRotate).toBe("");
   expect(squareState.transform).toBe("none");
   expect(squareState.rotate).toBe("none");
 

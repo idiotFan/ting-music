@@ -44,6 +44,7 @@ export function setupDesktopBridge(o: Context) {
   const nativeDesktop = isTauri() && !mobileDevice;
   let floatOpen = false,
     floatLocked = false,
+    miniOpen = false,
     stateTimer = 0,
     trayKey = "";
   function playerState(): PlayerState {
@@ -57,13 +58,13 @@ export function setupDesktopBridge(o: Context) {
       hasSong: !!o.current(),
     };
   }
-  /** Tells the helper windows and the tray what is playing; cheap when idle. */
+  /** Tells the helper windows and the tray what is playing; silent when idle. */
   function broadcast(now = false) {
     if (!nativeDesktop) return;
     const send = () => {
       stateTimer = 0;
       const state = playerState();
-      void emit("player-state", state).catch(() => {});
+      if (miniOpen) void emit("player-state", state).catch(() => {});
       const key = `${state.title}|${state.artist}|${state.playing}`;
       if (key !== trayKey) {
         trayKey = key;
@@ -76,7 +77,9 @@ export function setupDesktopBridge(o: Context) {
     if (now) {
       clearTimeout(stateTimer);
       send();
-    } else if (!stateTimer) stateTimer = window.setTimeout(send, 700);
+    } else if (miniOpen && !stateTimer) {
+      stateTimer = window.setTimeout(send, 700);
+    }
   }
   let lastLyricKey = "";
   function broadcastLyric() {
@@ -113,8 +116,8 @@ export function setupDesktopBridge(o: Context) {
     o.audio.addEventListener("play", () => broadcast(true));
     o.audio.addEventListener("pause", () => broadcast(true));
     o.audio.addEventListener("timeupdate", () => {
-      broadcast();
-      broadcastLyric();
+      if (miniOpen) broadcast();
+      if (floatOpen) broadcastLyric();
     });
     listen<PlayerCommand>("player-command", ({ payload }) => {
       switch (payload) {
@@ -141,6 +144,11 @@ export function setupDesktopBridge(o: Context) {
           floatOpen = false;
           floatLocked = false;
           return;
+        case "mini-closed":
+          miniOpen = false;
+          clearTimeout(stateTimer);
+          stateTimer = 0;
+          return;
         case "show": {
           const w = getCurrentWindow();
           void w.show().then(() => w.setFocus());
@@ -152,7 +160,8 @@ export function setupDesktopBridge(o: Context) {
           broadcast(true);
           return broadcastLyric();
         case "hello":
-          // A helper window just opened: bring it up to date at once.
+          // Mini player just opened: bring it up to date at once.
+          miniOpen = true;
           lastLyricKey = "";
           broadcast(true);
           return broadcastLyric();
@@ -271,7 +280,16 @@ export function setupDesktopBridge(o: Context) {
       lock: lockFloatLyrics,
     },
     miniPlayer: () =>
-      void invoke("mini_player").catch((e) => o.toast(String(e))),
+      void invoke<boolean>("mini_player")
+        .then((open) => {
+          miniOpen = !!open;
+          if (miniOpen) broadcast(true);
+          else {
+            clearTimeout(stateTimer);
+            stateTimer = 0;
+          }
+        })
+        .catch((e) => o.toast(String(e))),
     version: () =>
       appVersion ? `版本 ${appVersion}` : "版本信息仅在应用内可见",
   });

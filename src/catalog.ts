@@ -1,4 +1,5 @@
 import { icon } from "./dom";
+import { sizedCover } from "./cover-url.mjs";
 import {
   esc,
   playlistLabel,
@@ -287,7 +288,7 @@ const sourceLabel = (source: CatalogSource) =>
   source === "local" ? "本地" : source === "qq" ? "QQ音乐" : "网易云";
 const art = (src: string, alt: string, round = false) =>
   src
-    ? `<img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer"/>`
+    ? `<img src="${esc(sizedCover(src, 300))}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer"/>`
     : `<span class="fallback-cover">${icon(round ? "UserRound" : "Disc3")}</span>`;
 
 export type Card =

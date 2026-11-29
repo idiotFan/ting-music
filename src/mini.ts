@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import { sizedCover } from "./cover-url.mjs";
 import { icon } from "./dom";
 import { esc } from "./esc";
 import { followThemeChanges } from "./themes";
@@ -21,13 +22,17 @@ root.addEventListener("click", (e) => {
   const cmd = el.closest<HTMLElement>("[data-cmd]")?.dataset.cmd as
     PlayerCommand | undefined;
   if (cmd) send(cmd);
-  if (el.closest("[data-close]")) void invoke("mini_player");
+  if (el.closest("[data-close]")) {
+    send("mini-closed");
+    void invoke("mini_player");
+  }
 });
 root.addEventListener("dblclick", (e) => {
   if ((e.target as HTMLElement).closest("button")) return;
   // Double-click the card to bring the main window back.
   send("show");
 });
+window.addEventListener("pagehide", () => send("mini-closed"));
 let last = "";
 void listen<PlayerState>("player-state", ({ payload: s }) => {
   document.querySelector("#mini-title")!.textContent = s.hasSong
@@ -40,7 +45,7 @@ void listen<PlayerState>("player-state", ({ payload: s }) => {
   if (cover.dataset.src !== s.cover) {
     cover.dataset.src = s.cover;
     cover.innerHTML = s.cover
-      ? `<img src="${esc(s.cover)}" alt="" referrerpolicy="no-referrer" data-tauri-drag-region/>`
+      ? `<img src="${esc(sizedCover(s.cover, 200))}" alt="" referrerpolicy="no-referrer" data-tauri-drag-region/>`
       : icon("Music2");
   }
   const glyph = s.playing ? "Pause" : "Play";

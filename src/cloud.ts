@@ -35,19 +35,24 @@ export async function cloud<T>(
   const request = { ...args };
   if (command === "song_url" && request.level === "best") {
     let trial: T | undefined, lastError: unknown;
-    for (const level of [
-      "jymaster",
-      "hires",
-      "lossless",
-      "exhigh",
-      "standard",
-    ]) {
-      try {
-        const result = await invoke<Playback>(command, { ...request, level });
-        if (!result.trial) return result as T;
-        trial = result as T;
-      } catch (e) {
-        lastError = e;
+    // Try jymaster first (instant win for SVIP); if unavailable or trial, probe
+    // fallback tiers in small parallel batches to cut worst-case latency.
+    const tiers: string[][] = [
+      ["jymaster"],
+      ["hires", "lossless"],
+      ["exhigh", "standard"],
+    ];
+    for (const tier of tiers) {
+      const settled = await Promise.allSettled(
+        tier.map((level) => invoke<Playback>(command, { ...request, level })),
+      );
+      for (const entry of settled) {
+        if (entry.status === "fulfilled") {
+          if (!entry.value.trial) return entry.value as T;
+          if (!trial) trial = entry.value as T;
+        } else {
+          lastError = entry.reason;
+        }
       }
     }
     if (trial) return trial;

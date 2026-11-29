@@ -2,6 +2,10 @@
 export function createCover(
   container: HTMLElement,
   fallback: () => HTMLElement,
+  hooks?: {
+    onMount?: (node: HTMLElement) => void;
+    onDecoded?: (src: string, image: HTMLImageElement) => void;
+  },
 ) {
   let requested: string | undefined;
   let generation = 0;
@@ -20,6 +24,7 @@ export function createCover(
       return;
     }
     const previous = container.firstElementChild;
+    hooks?.onMount?.(next);
     container.append(next);
     if (!previous || reduced.matches || typeof next.animate !== "function") {
       previous?.remove();
@@ -85,6 +90,7 @@ export function createCover(
       if (serial !== generation) return;
       pending = undefined;
       if (!loaded) requested = undefined;
+      else hooks?.onDecoded?.(src, image);
       swap(loaded ? image : fallback(), direction);
     };
     pending = () => {

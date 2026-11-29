@@ -86,11 +86,17 @@ import {
   closeDialog,
 } from "./motion";
 import { createCover } from "./cover";
+import { sizedCover } from "./cover-url.mjs";
 import { setupPlaybackState } from "./playback-state";
 import { setupStage } from "./stage";
 import { setupKeyboardShortcuts } from "./keyboard";
+import { createSongList, type RowSyncState } from "./song-list";
 import { setupSync } from "./sync";
-import { systemMediaBackend } from "./system-media";
+import {
+  needsNativeMediaBackend,
+  systemMediaBackend,
+  webMediaBackend,
+} from "./system-media";
 import { createMediaSession } from "./media-session.mjs";
 import { fallbackArtwork, loadMediaArtwork } from "./media-artwork";
 import {
@@ -158,8 +164,13 @@ let pendingSeek: number | null = null,
   resumeAfterLoad = true;
 
 let favorites = favoriteSongs(),
+  favoriteKeys = new Set(favorites.map(songKey)),
   locals: Song[] = localSongs(),
   results: Song[] = [];
+function refreshFavorites(next = favoriteSongs()) {
+  favorites = next;
+  favoriteKeys = new Set(favorites.map(songKey));
+}
 const playbackQueue = new PlaybackQueue(restore("ting.queue"));
 const startupSession = readSession();
 let session: Session = { ...startupSession };
@@ -260,6 +271,8 @@ function recordHistory(song: Song) {
 const historyMode = () => view === "queue" && queueTab === "history";
 /** In-list filter and sort; the filter is per visit, the sort per view. */
 let listFilter = "";
+let filterTimer = 0;
+let filterComposing = false;
 const listSorts = new Map<View, string>();
 let queueFillSerial = 0,
   queueExpected = 0,
@@ -292,10 +305,16 @@ const playback = setupPlaybackState(
   () => !!current,
   () => preparingPlayback,
 );
-const mediaBackend = await systemMediaBackend();
+const initialMediaBackend = needsNativeMediaBackend()
+  ? {
+      degraded: false,
+      session: undefined,
+      metadata: (value: MediaMetadataInit) => value,
+    }
+  : webMediaBackend();
 const systemMedia = createMediaSession(audio, {
-  ...mediaBackend,
-  fallbackArtwork: fallbackArtwork(),
+  ...initialMediaBackend,
+  fallbackArtwork: () => fallbackArtwork(),
   loadArtwork: loadMediaArtwork,
   play: () => {
     resumeAfterLoad = true;
@@ -312,10 +331,26 @@ const systemMedia = createMediaSession(audio, {
   next: () =>
     skip(1, false, preparingPlayback ? resumeAfterLoad : !audio.paused),
 });
+let mediaErrorShown = initialMediaBackend.degraded;
+if (needsNativeMediaBackend()) {
+  void systemMediaBackend().then((backend) => {
+    systemMedia.setBackend(backend);
+    if (backend.degraded && !mediaErrorShown) {
+      mediaErrorShown = true;
+      if (!$("#toast").classList.contains("visible"))
+        toast("系统媒体控制暂不可用，可继续使用应用内播放按钮");
+    }
+  });
+}
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) systemMedia.refresh();
+  if (document.hidden) flushQueueSave();
+  else systemMedia.refresh();
 });
-function save() {
+let queueSaveTimer = 0;
+function flushQueueSave() {
+  if (!queueSaveTimer) return;
+  clearTimeout(queueSaveTimer);
+  queueSaveTimer = 0;
   try {
     localStorage.setItem(
       "ting.queue",
@@ -327,6 +362,12 @@ function save() {
     toast("本地存储空间不足，本次列表未保存");
   }
 }
+function save() {
+  clearTimeout(queueSaveTimer);
+  queueSaveTimer = window.setTimeout(flushQueueSave, 200);
+}
+window.addEventListener("pagehide", flushQueueSave);
+window.addEventListener("beforeunload", flushQueueSave);
 /** Sliders draw their own fill (see style.css); keep --fill in step with value. */
 function paintRange(input: HTMLInputElement) {
   const min = Number(input.min) || 0;
@@ -444,12 +485,11 @@ if (isTauri() && !mobileDevice && readSetting("ting.lyrics-open") === "1")
   void lyricFollower.setOpen(true, false);
 const stage = setupStage({
   audio,
-  seek: $("#seek") as HTMLInputElement,
-  isSeeking: () => seekDragging,
   ensureLyricsOpen: () => {
     if ($("#lyrics-panel").hidden) void lyricFollower.setOpen(true);
   },
 });
+const songList = createSongList($("#songs"), $(".main-scroll"));
 const syncMainScrolled = () => {
   $("main").classList.toggle("main-scrolled", $(".main-scroll").scrollTop > 8);
 };
@@ -480,7 +520,7 @@ const library = setupLibrary({
     playbackQueue.playNext([song]);
     save();
     if (view === "queue") renderSongs();
-    else syncRows();
+    else syncCounts();
     toast(
       current
         ? `「${song.name}」将在下一首播放`
@@ -502,7 +542,7 @@ const library = setupLibrary({
     save();
     // A local file may have been forgotten or favorited from the dialog.
     locals = localSongs();
-    favorites = favoriteSongs();
+    refreshFavorites();
     updateFavorite();
     const local = internalPlaylists();
     playlists = [...local, ...playlists.filter((p) => !p.internal)];
@@ -520,7 +560,7 @@ const library = setupLibrary({
   },
 });
 setupSync(() => {
-  favorites = favoriteSongs();
+  refreshFavorites();
   syncRows();
   updateFavorite();
   if (view === "favorites") renderSongs();
@@ -575,12 +615,61 @@ const filterable = (v: View) =>
 /** The queue plays in its own order, so it filters but never re-sorts. */
 const sortable = (v: View) => filterable(v) && v !== "queue";
 const currentSort = () => (sortable(view) && listSorts.get(view)) || "default";
+let listCache:
+  | {
+      songs: Song[];
+      len: number;
+      view: View;
+      filter: string;
+      sort: string;
+      result: Song[];
+    }
+  | undefined;
+let songMapCache:
+  { songs: Song[]; len: number; map: Map<string, Song> } | undefined;
 function list(): Song[] {
   const songs = baseList();
   const sort = currentSort();
   if (!filterable(view) || (!listFilter.trim() && sort === "default"))
     return songs;
-  return arrange(songs, listFilter, sort);
+  if (
+    listCache &&
+    listCache.songs === songs &&
+    listCache.len === songs.length &&
+    listCache.view === view &&
+    listCache.filter === listFilter &&
+    listCache.sort === sort
+  ) {
+    return listCache.result;
+  }
+  const result = arrange(songs, listFilter, sort);
+  listCache = {
+    songs,
+    len: songs.length,
+    view,
+    filter: listFilter,
+    sort,
+    result,
+  };
+  return result;
+}
+function songIndex(): Map<string, Song> {
+  const songs = baseList();
+  if (
+    songMapCache &&
+    songMapCache.songs === songs &&
+    songMapCache.len === songs.length
+  ) {
+    return songMapCache.map;
+  }
+  const map = new Map<string, Song>();
+  for (let i = 0; i < songs.length; i++) map.set(songKey(songs[i]), songs[i]);
+  songMapCache = { songs, len: songs.length, map };
+  return map;
+}
+function songByKey(key: string | undefined): Song | undefined {
+  if (!key) return undefined;
+  return songIndex().get(key);
 }
 /** Whether the list shows cards (artists, albums, playlists) instead of songs. */
 function showsCards() {
@@ -592,15 +681,22 @@ function showsCards() {
 }
 function coverMarkup(song: Song, cls = "") {
   return song.cover
-    ? `<img class="${cls}" src="${esc(song.cover)}" alt="${esc(song.album || song.name)} 封面" loading="lazy" referrerpolicy="no-referrer"/>`
+    ? `<img class="${cls}" src="${esc(sizedCover(song.cover, 96))}" alt="${esc(song.album || song.name)} 封面" loading="lazy" referrerpolicy="no-referrer"/>`
     : `<span class="fallback-cover ${cls}">${icon("Music2")}</span>`;
 }
-const updateCover = createCover($("#now-cover"), () => {
-  const fallback = document.createElement("span");
-  fallback.className = "fallback-cover";
-  fallback.innerHTML = icon("Music2");
-  return fallback;
-});
+const updateCover = createCover(
+  $("#now-cover"),
+  () => {
+    const fallback = document.createElement("span");
+    fallback.className = "fallback-cover";
+    fallback.innerHTML = icon("Music2");
+    return fallback;
+  },
+  {
+    onMount: stage.syncCoverNode,
+    onDecoded: stage.sampleFromImage,
+  },
+);
 function renderState(container: HTMLElement, markup: string) {
   if (container.dataset.state === markup) return;
   container.dataset.state = markup;
@@ -627,7 +723,7 @@ const indicatorReady = () => navIndicator.classList.add("ready");
 if (document.fonts?.ready)
   void document.fonts.ready.then(indicatorReady).catch(indicatorReady);
 else requestAnimationFrame(indicatorReady);
-function syncRows() {
+function syncCounts() {
   $("#fav-count").textContent = String(favorites.length);
   $("#queue-count").textContent =
     String(playbackQueue.songs.length) +
@@ -635,28 +731,26 @@ function syncRows() {
   $("#queue-count").title = queueExpected
     ? `正在补齐队列：${playbackQueue.songs.length}/${queueExpected}`
     : `${playbackQueue.songs.length} 首`;
-  const favoriteIds = new Set(favorites.map(songKey));
-  const visibleSongs = new Map(baseList().map((song) => [songKey(song), song]));
-  document.querySelectorAll<HTMLElement>(".song-row").forEach((row) => {
-    const id = row.dataset.song!,
-      selected = id === songKey(current);
-    row.classList.toggle("playing", selected);
-    row.classList.toggle("selected", !selecting && id === selectedSongId);
-    row.classList.toggle("checked", selecting && selection.has(id));
-    row
-      .querySelector(".song-title")
-      ?.setAttribute(
-        "aria-pressed",
-        String(selecting ? selection.has(id) : id === selectedSongId),
-      );
-    const fav = row.querySelector<HTMLButtonElement>("[data-favorite]")!;
-    const liked = favoriteIds.has(id);
-    fav.classList.toggle("is-favorite", liked);
-    fav.setAttribute(
-      "aria-label",
-      `${liked ? "取消收藏" : "收藏"} ${visibleSongs.get(id)?.name || ""}`,
-    );
-  });
+}
+function rowSyncState(): RowSyncState {
+  const index = songIndex();
+  return {
+    currentKey: songKey(current),
+    selectedKey: selectedSongId,
+    selecting,
+    selection,
+    favoriteKeys,
+    songName: (key) => index.get(key)?.name || "",
+  };
+}
+function syncRowKeys(keys: Iterable<string>) {
+  syncCounts();
+  songList.syncKeys(keys, rowSyncState());
+  renderSelection();
+}
+function syncRows() {
+  syncCounts();
+  songList.syncAll(rowSyncState());
   renderSelection();
 }
 /** The batch bar under the list while picking several songs. */
@@ -668,7 +762,12 @@ function renderSelection() {
   document.body.classList.toggle("selecting", selecting);
   $("#selection-bar").hidden = !selecting;
   if (!selecting) return;
-  $("#selection-count").textContent = `已选 ${selectedSongs().length} 首`;
+  const shown = list();
+  let picked = 0;
+  for (let i = 0; i < shown.length; i++) {
+    if (selection.has(songKey(shown[i]))) picked++;
+  }
+  $("#selection-count").textContent = `已选 ${picked} 首`;
   const inQueue = view === "queue" && queueTab === "queue";
   $('[data-sel="remove"]').hidden = !inQueue;
   $('[data-sel="download"]').hidden = !isTauri();
@@ -679,8 +778,7 @@ function renderSelection() {
       if (!["all", "done"].includes(b.dataset.sel!))
         b.disabled = !selection.size;
     });
-  const all =
-    list().length > 0 && list().every((s) => selection.has(songKey(s)));
+  const all = shown.length > 0 && picked === shown.length;
   $('[data-sel="all"]').textContent = all ? "全不选" : "全选";
 }
 function setSelecting(on: boolean) {
@@ -691,16 +789,36 @@ function setSelecting(on: boolean) {
 }
 /** Ticks or unticks a row; Shift extends from the last tick in list order. */
 function toggleSelected(key: string, range = false) {
-  const songs = list().map(songKey);
-  if (range && selectionAnchor && songs.includes(selectionAnchor)) {
-    const [a, b] = [songs.indexOf(selectionAnchor), songs.indexOf(key)].sort(
-      (x, y) => x - y,
-    );
-    songs.slice(a, b + 1).forEach((k) => selection.add(k));
-  } else if (selection.has(key)) selection.delete(key);
-  else selection.add(key);
+  const changed: string[] = [];
+  if (range && selectionAnchor) {
+    const songs = list().map(songKey);
+    const anchorIndex = songs.indexOf(selectionAnchor);
+    const targetIndex = songs.indexOf(key);
+    if (anchorIndex >= 0 && targetIndex >= 0) {
+      const [a, b] =
+        anchorIndex <= targetIndex
+          ? [anchorIndex, targetIndex]
+          : [targetIndex, anchorIndex];
+      for (let i = a; i <= b; i++) {
+        selection.add(songs[i]);
+        changed.push(songs[i]);
+      }
+    } else if (selection.has(key)) {
+      selection.delete(key);
+      changed.push(key);
+    } else {
+      selection.add(key);
+      changed.push(key);
+    }
+  } else if (selection.has(key)) {
+    selection.delete(key);
+    changed.push(key);
+  } else {
+    selection.add(key);
+    changed.push(key);
+  }
   selectionAnchor = key;
-  syncRows();
+  syncRowKeys(changed);
 }
 function selectedSongs() {
   return list().filter((s) => selection.has(songKey(s)));
@@ -708,19 +826,7 @@ function selectedSongs() {
 function selectSong(id: string) {
   const previous = selectedSongId;
   selectedSongId = id;
-  for (const key of new Set([previous, id])) {
-    if (!key) continue;
-    const row = document.querySelector<HTMLElement>(
-      `[data-song="${CSS.escape(key)}"]`,
-    );
-    row?.classList.toggle("selected", !selecting && key === id);
-    row
-      ?.querySelector(".song-title")
-      ?.setAttribute(
-        "aria-pressed",
-        String(selecting ? selection.has(key) : key === id),
-      );
-  }
+  songList.syncKeys([previous || "", id], rowSyncState());
 }
 // Set by setView so a view transition never plays twice: once as the library
 // sliding in, once as every fresh row popping up inside it.
@@ -860,7 +966,8 @@ function renderListTools() {
   tools.hidden = !show;
   if (!show) return;
   const input = $("#list-filter") as HTMLInputElement;
-  if (input.value !== listFilter) input.value = listFilter;
+  if (!filterTimer && !filterComposing && input.value !== listFilter)
+    input.value = listFilter;
   const sort = $("#list-sort") as HTMLSelectElement;
   sort.hidden = !sortable(view);
   if (sort.value !== currentSort()) sort.value = currentSort();
@@ -871,9 +978,6 @@ function searchMore() {
     searchSource === "all" ? ["netease", "qq"] : [searchSource];
   return sources.some((s) => searchOffsets[s] < searchTotals[s]);
 }
-/** Rows that left the list recently, reused when they come back (filters, sorts, tabs). */
-const retiredRows = new Map<string, HTMLElement>();
-const RETIRED_ROW_LIMIT = 4000;
 function renderSongs() {
   const stagger = !suppressRowStagger;
   suppressRowStagger = false;
@@ -939,7 +1043,8 @@ function renderSongs() {
   renderListTools();
   if (grid) {
     renderPlaylists(stagger);
-    syncRows();
+    syncCounts();
+    renderSelection();
     return;
   }
   if (cards) {
@@ -960,6 +1065,7 @@ function renderSongs() {
     ((busy && view === "discover") || (libraryBusy && isDetail(view))) &&
     !songs.length
   ) {
+    songList.clear();
     renderState(
       container,
       '<div class="empty-state"><p>正在加载音乐…</p></div>',
@@ -984,80 +1090,34 @@ function renderSongs() {
   };
   if (!songs.length) {
     const filtered = !!listFilter.trim() && baseList().length > 0;
+    songList.clear();
     renderState(
       container,
       filtered
         ? `<div class="empty-state">${icon("Search")}<h3>没有符合「${esc(listFilter.trim())}」的歌曲</h3><p>换个词，或清空筛选。</p></div>`
         : `<div class="empty-state">${icon(view === "local" ? "FolderOpen" : "Music2")}<h3>${empty[view][0]}</h3><p>${empty[view][1]}</p>${view === "local" ? '<button id="empty-import" class="primary">导入本地音乐</button>' : ""}${view === "playlist" ? '<button id="empty-back" class="outline">返回我的歌单</button>' : ""}</div>`,
     );
-    syncRows();
+    syncCounts();
+    renderSelection();
     return;
   }
-  container
-    .querySelectorAll(".empty-state,.skeleton")
-    .forEach((n) => n.remove());
-  delete container.dataset.state;
-  // Only rows created by this render arrive; a signature rewrite is an update
-  // of something already on screen, and retained rows must not move at all.
-  const fresh: HTMLElement[] = [];
-  const existing = new Map(
-    Array.from(container.querySelectorAll<HTMLElement>(".song-row")).map(
-      (row) => [row.dataset.song!, row],
-    ),
-  );
-  const wanted = new Set(songs.map((s) => songKey(s)));
-  if (retiredRows.size > RETIRED_ROW_LIMIT) retiredRows.clear();
-  existing.forEach((row, id) => {
-    if (wanted.has(id)) return;
-    row.remove();
-    retiredRows.set(id, row);
+  const inQueue = view === "queue" && queueTab === "queue";
+  const draggable = inQueue && !mobileDevice && !listFilter.trim();
+  syncCounts();
+  songList.render({
+    songs,
+    inQueue,
+    inAlbum: view === "album",
+    marked: markQuery(),
+    draggable,
+    mobile: mobileDevice,
+    stagger,
+    isDownloaded: (song) => !!downloadedCopy(song),
+    markup: songRowMarkup,
+    visibleHead,
+    syncState: rowSyncState(),
   });
-  const marked = markQuery();
-  // The queue reorders by dragging on desktop (not while filtered).
-  const draggable =
-    view === "queue" &&
-    queueTab === "queue" &&
-    !mobileDevice &&
-    !listFilter.trim();
-  let cursor = container.firstElementChild;
-  songs.forEach((song) => {
-    const key = songKey(song);
-    let row = existing.get(key);
-    if (!row) {
-      row = retiredRows.get(key);
-      retiredRows.delete(key);
-      if (row) fresh.push(row);
-    }
-    const signature = JSON.stringify([
-      song,
-      view === "queue" && queueTab === "queue",
-      view === "album",
-      marked,
-      !!downloadedCopy(song),
-    ]);
-    if (!row || row.dataset.signature !== signature) {
-      const next = document.createElement("div");
-      next.className = song.missing ? "song-row missing" : "song-row";
-      next.dataset.song = songKey(song);
-      next.dataset.signature = signature;
-      next.tabIndex = 0;
-      next.setAttribute("role", "group");
-      next.setAttribute("aria-label", song.name);
-      next.title = mobileDevice ? "轻点播放" : "单击选中，双击播放；回车播放";
-      next.innerHTML = songRowMarkup(song);
-      if (!row) fresh.push(next);
-      else if (row.isConnected) {
-        if (cursor === row) cursor = next;
-        row.replaceWith(next);
-      } else fresh[fresh.indexOf(row)] = next;
-      row = next;
-    }
-    row.draggable = draggable;
-    if (cursor === row) cursor = row.nextElementSibling;
-    else container.insertBefore(row, cursor);
-  });
-  syncRows();
-  if (stagger && fresh.length) animateArrival(visibleHead(fresh));
+  renderSelection();
 }
 let playlistsLoaded = false;
 const viewScroll = new Map<View, number>();
@@ -1143,9 +1203,12 @@ function setView(next: View, fresh = false) {
     if (view !== next) viewScroll.set(view, $(".main-scroll").scrollTop);
     librarySerial++;
     libraryBusy = false;
+    clearTimeout(filterTimer);
+    filterTimer = 0;
     listFilter = "";
     selecting = false;
     selection.clear();
+    songList.clearRetired();
   }
   // Reaching a nav page by any route means nothing is left to go back to.
   if (!isDetail(next)) backStack = [];
@@ -1185,6 +1248,7 @@ function setView(next: View, fresh = false) {
   if (changed) {
     const restored = viewScroll.get(next) || 0;
     $(".main-scroll").scrollTop = restored;
+    songList.refreshWindow(true);
     syncMainScrolled();
     const move = viewMove(previous, next, navigatingBack);
     // A restored scroll position means the page was already here and is only
@@ -1708,27 +1772,24 @@ async function copyPlaylist() {
 }
 function toggleFavorite(song: Song, trigger?: HTMLElement | null) {
   if (transient(song)) return;
-  const adding = !favorites.some((s) => songKey(s) === songKey(song));
+  const key = songKey(song);
+  const adding = !favoriteKeys.has(key);
   const next = adding
     ? [song, ...favorites]
-    : favorites.filter((s) => songKey(s) !== songKey(song));
+    : favorites.filter((s) => songKey(s) !== key);
   try {
     setFavoriteSongs(next);
-    favorites = favoriteSongs();
+    refreshFavorites();
   } catch {
     toast("本地存储空间不足，收藏修改未保存");
     return;
   }
   if (view === "favorites") renderSongs();
-  else syncRows();
+  else syncRowKeys([key]);
   updateFavorite();
   if (adding) {
     stage.burstHeart(trigger ?? null);
-    if (
-      current &&
-      songKey(current) === songKey(song) &&
-      trigger !== $("#now-fav")
-    )
+    if (current && songKey(current) === key && trigger !== $("#now-fav"))
       stage.burstHeart($("#now-fav"));
   }
 }
@@ -1755,7 +1816,7 @@ function updateFavorite() {
   $("#now-fav").toggleAttribute("disabled", !current || transient(current));
   $("#now-fav").classList.toggle(
     "is-favorite",
-    !!current && favorites.some((s) => songKey(s) === songKey(current)),
+    !!current && favoriteKeys.has(songKey(current)),
   );
 }
 function transportPlaying() {
@@ -1783,8 +1844,9 @@ function updateNow(song: Song) {
   // pair reads as one object being replaced rather than two separate edits.
   const dir = trackDirection;
   trackDirection = 0;
-  updateCover(song.cover || "", `${song.album || song.name} 封面`, dir);
-  stage.updateCover(song.cover || "", `${song.name}-${song.artist}`);
+  const stageCover = sizedCover(song.cover || "", 600);
+  stage.updateCover(stageCover, `${song.name}-${song.artist}`);
+  updateCover(stageCover, `${song.album || song.name} 封面`, dir);
   $("#now-name").textContent = song.name;
   $("#lyrics-title").textContent = song.name;
   // Each artist is a way to their page, like in the lists.
@@ -1852,7 +1914,9 @@ async function play(
   audio.removeAttribute("src");
   audio.load();
   updateTransport();
-  const sameSong = songKey(current) === songKey(song);
+  const prevKey = songKey(current);
+  const nextKey = songKey(song);
+  const sameSong = prevKey === nextKey;
   if (replaceQueue) {
     queueFillSerial++;
     queueExpected = 0;
@@ -1876,7 +1940,7 @@ async function play(
   systemMedia.select(song);
   save();
   if (view === "queue") renderSongs();
-  else syncRows();
+  else syncRowKeys([prevKey, nextKey]);
   if (!sameSong) updateNow(song);
   $("#quality").toggleAttribute("disabled", localSong(song));
   $("#track-tag").textContent = "正在准备播放…";
@@ -2199,7 +2263,16 @@ document.addEventListener("click", (e) => {
     if (nav.dataset.view === view) return;
     if (nav.dataset.view === "playlists" && !playlistsLoaded)
       void loadPlaylists();
-    else setView(nav.dataset.view as View);
+    else {
+      setView(nav.dataset.view as View);
+      if (
+        nav.dataset.view === "discover" &&
+        !busy &&
+        !results.length &&
+        !catalogResults.length
+      )
+        void search(query);
+    }
     return;
   }
   const filter = el.closest<HTMLElement>("[data-playlist-filter]");
@@ -2219,6 +2292,8 @@ document.addEventListener("click", (e) => {
     const tab = queueTabButton.dataset.queueTab as typeof queueTab;
     if (tab === queueTab) return;
     queueTab = tab;
+    clearTimeout(filterTimer);
+    filterTimer = 0;
     listFilter = "";
     selecting = false;
     selection.clear();
@@ -2297,9 +2372,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     const row = metaLink.closest<HTMLElement>("[data-song]");
-    const song = row
-      ? list().find((s) => songKey(s) === row.dataset.song)
-      : current;
+    const song = row ? songByKey(row.dataset.song) : current;
     if (!song) return;
     if (metaLink.hasAttribute("data-artist-link")) {
       const ref = artistRefs(song)[Number(metaLink.dataset.artistLink)];
@@ -2335,7 +2408,7 @@ document.addEventListener("click", (e) => {
   }
   const menu = el.closest<HTMLElement>("[data-song-menu]");
   if (menu) {
-    const song = list().find((s) => songKey(s) === menu.dataset.songMenu);
+    const song = songByKey(menu.dataset.songMenu);
     if (song) library.songMenu(song);
     return;
   }
@@ -2347,7 +2420,7 @@ document.addEventListener("click", (e) => {
       action.dataset.favorite ??
       action.dataset.enqueue ??
       action.dataset.remove;
-    const song = list().find((s) => songKey(s) === id);
+    const song = songByKey(id);
     if (!song) return;
     if (action.hasAttribute("data-favorite")) toggleFavorite(song, action);
     else if (action.hasAttribute("data-remove")) {
@@ -2362,7 +2435,8 @@ document.addEventListener("click", (e) => {
       queueExpected = 0;
       playbackQueue.append([song]);
       save();
-      renderSongs();
+      if (view === "queue") renderSongs();
+      else syncCounts();
       toast("已加入播放队列");
     }
     return;
@@ -2383,7 +2457,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (row) {
-    const song = list().find((s) => songKey(s) === row.dataset.song!);
+    const song = songByKey(row.dataset.song);
     if (song) {
       selectSong(songKey(song));
       if (mobileDevice && e.detail < 2) {
@@ -2407,7 +2481,7 @@ if (!mobileDevice) {
       ".song-row[data-song]",
     );
     if (!row || selecting || showsCards()) return;
-    const song = list().find((s) => songKey(s) === row.dataset.song!);
+    const song = songByKey(row.dataset.song);
     if (!song) return;
     e.preventDefault();
     selectSong(songKey(song));
@@ -2430,7 +2504,7 @@ document.addEventListener("dblclick", (e) => {
   const el = e.target as HTMLElement;
   if (selecting || el.closest(".row-actions,.meta-link")) return;
   const row = el.closest<HTMLElement>("[data-song]");
-  const song = row && list().find((s) => songKey(s) === row.dataset.song!);
+  const song = row && songByKey(row.dataset.song);
   if (song) {
     e.preventDefault();
     selectSong(songKey(song));
@@ -2451,7 +2525,7 @@ setupKeyboardShortcuts({
   },
   togglePlayback: toggle,
   playFocusedRow: (row) => {
-    const song = list().find((s) => songKey(s) === row.dataset.song!);
+    const song = songByKey(row.dataset.song);
     if (song) {
       selectSong(songKey(song));
       playSelection(song);
@@ -2462,7 +2536,10 @@ setupKeyboardShortcuts({
 $(".brand").addEventListener("click", (e) => {
   e.preventDefault();
   if (stage.isTheater()) stage.setTheater(false);
-  if (view !== "discover") setView("discover");
+  if (view !== "discover") {
+    setView("discover");
+    if (!busy && !results.length && !catalogResults.length) void search(query);
+  }
 });
 $("#import-top").onclick = pickLocalFiles;
 $("#import-folder").onclick = () => void importLocalFolder();
@@ -2554,15 +2631,12 @@ $("#selection-bar").addEventListener("click", (e) => {
       break;
     case "favorite": {
       const next = [
-        ...songs.filter(
-          (s) =>
-            !transient(s) && !favorites.some((f) => songKey(f) === songKey(s)),
-        ),
+        ...songs.filter((s) => !transient(s) && !favoriteKeys.has(songKey(s))),
         ...favorites,
       ];
       try {
         setFavoriteSongs(next);
-        favorites = favoriteSongs();
+        refreshFavorites();
         toast(`已收藏 ${songs.length} 首`);
       } catch {
         toast("本地存储空间不足，收藏修改未保存");
@@ -2624,16 +2698,38 @@ $("#enqueue-all").onclick = () => {
   queueExpected = 0;
   playbackQueue.append(songs);
   save();
-  syncRows();
+  syncCounts();
   toast(`已加入播放队列 ${songs.length} 首`);
 };
-$("#list-filter").addEventListener("input", () => {
+function applyListFilter() {
+  clearTimeout(filterTimer);
+  filterTimer = 0;
   listFilter = ($("#list-filter") as HTMLInputElement).value;
   suppressRowStagger = true;
   renderSongs();
   void loadWholePlaylist();
+}
+$("#list-filter").addEventListener("compositionstart", () => {
+  filterComposing = true;
+});
+$("#list-filter").addEventListener("compositionend", () => {
+  filterComposing = false;
+  applyListFilter();
+});
+$("#list-filter").addEventListener("input", () => {
+  if (filterComposing) return;
+  clearTimeout(filterTimer);
+  filterTimer = 0;
+  const val = ($("#list-filter") as HTMLInputElement).value;
+  if (!val || baseList().length <= 120) applyListFilter();
+  else filterTimer = window.setTimeout(applyListFilter, 100);
 });
 $("#list-sort").addEventListener("change", () => {
+  if (filterTimer) {
+    clearTimeout(filterTimer);
+    filterTimer = 0;
+    listFilter = ($("#list-filter") as HTMLInputElement).value;
+  }
   listSorts.set(view, ($("#list-sort") as HTMLSelectElement).value);
   suppressRowStagger = true;
   renderSongs();
@@ -2742,7 +2838,6 @@ updateVolume();
 audio.addEventListener("pause", () => {
   if (!preparingPlayback) sound.stopTail();
 });
-let mediaErrorShown = "degraded" in mediaBackend && mediaBackend.degraded;
 if (mediaErrorShown) toast("系统媒体控制暂不可用，可继续使用应用内播放按钮");
 window.addEventListener("system-media-error", () => {
   if (!mediaErrorShown) {
@@ -3006,11 +3101,20 @@ async function initialize() {
       syncRows();
     }
   }
-  void search(query);
+  const restoringOtherView =
+    isTauri() && !!startupSession.view && startupSession.view !== "discover";
+  if (!restoringOtherView) void search(query);
   if (!isTauri()) return;
+  if (
+    startupSession.view === "favorites" ||
+    startupSession.view === "queue" ||
+    startupSession.view === "local"
+  ) {
+    setView(startupSession.view);
+  }
   void restoreLocals().then(async ({ missing }) => {
     locals = localSongs();
-    favorites = favoriteSongs();
+    refreshFavorites();
     if (missing) toast(`有 ${missing} 首本地音乐的文件已找不到`);
     if (view === "local" || view === "favorites") renderSongs();
     else syncRows();
@@ -3144,7 +3248,7 @@ function renderPlaylists(stagger = true) {
         ? pictures
             .map(
               (src) =>
-                `<img src="${esc(src)}" alt="${esc(item.name)}" loading="lazy" referrerpolicy="no-referrer"/>`,
+                `<img src="${esc(sizedCover(src, 300))}" alt="${esc(item.name)}" loading="lazy" referrerpolicy="no-referrer"/>`,
             )
             .join("")
         : '<span class="fallback-cover">♪</span>';
@@ -3341,7 +3445,7 @@ function playSelection(song: Song) {
   if (!item || item.internal || arranged || startOffset >= expected) return;
   const serial = queueFillSerial;
   queueExpected = expected;
-  syncRows();
+  syncCounts();
   toast(`正在补齐歌单队列，共 ${expected} 首`);
   void fillPlaylistQueue(item, startOffset, expected, serial);
 }
@@ -3386,7 +3490,7 @@ async function fillPlaylistQueue(
           playlistKey(selectedPlaylist) === playlistKey(item))
       )
         renderSongs();
-      else syncRows();
+      else syncCounts();
     }
     toast(`队列已就绪：${playbackQueue.songs.length} 首`);
   } catch (e) {
@@ -3398,7 +3502,7 @@ async function fillPlaylistQueue(
     if (serial === queueFillSerial) {
       queueExpected = 0;
       save();
-      syncRows();
+      syncCounts();
     }
   }
 }

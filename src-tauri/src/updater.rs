@@ -18,7 +18,11 @@ mod desktop {
     use super::UpdateCheckResult;
     use crate::download::Downloads;
     use serde::Serialize;
-    use std::{sync::Mutex, time::Duration};
+    use std::{
+        path::{Path, PathBuf},
+        sync::Mutex,
+        time::Duration,
+    };
     use tauri::{AppHandle, Emitter, Manager};
     use tauri_plugin_updater::{Update, UpdaterExt};
     use tokio::sync::watch;
@@ -30,6 +34,8 @@ mod desktop {
     /// to grow the process without bound.
     const MAX_PACKAGE_BYTES: u64 = 300 * 1024 * 1024;
     const PROGRESS_STEP_BYTES: u64 = 64 * 1024;
+    const STAGED_FILE_NAME: &str = "pending-update.bin";
+    const STAGED_TEMP_NAME: &str = "pending-update.tmp";
 
     #[derive(Clone, Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -47,7 +53,7 @@ mod desktop {
     pub struct Updates {
         phase: watch::Sender<Phase>,
         pending: Mutex<Option<Update>>,
-        staged: Mutex<Option<(Update, Vec<u8>)>>,
+        staged: Mutex<Option<(Update, PathBuf)>>,
     }
     impl Default for Updates {
         fn default() -> Self {
@@ -57,6 +63,29 @@ mod desktop {
                 staged: Mutex::new(None),
             }
         }
+    }
+    fn staged_path(app: &AppHandle) -> Result<PathBuf, String> {
+        let dir = app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| "无法访问更新缓存目录".to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|_| "无法创建更新缓存目录".to_string())?;
+        Ok(dir.join(STAGED_FILE_NAME))
+    }
+    fn cleanup_staged_files(dir: &Path) {
+        let _ = std::fs::remove_file(dir.join(STAGED_FILE_NAME));
+        let _ = std::fs::remove_file(dir.join(STAGED_TEMP_NAME));
+    }
+    fn write_staged_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
+        let temp = target.with_file_name(STAGED_TEMP_NAME);
+        std::fs::write(&temp, bytes).map_err(|_| "无法保存下载的更新包".to_string())?;
+        #[cfg(windows)]
+        let _ = std::fs::remove_file(target);
+        if std::fs::rename(&temp, target).is_err() {
+            let _ = std::fs::remove_file(&temp);
+            return Err("无法暂存下载的更新包".into());
+        }
+        Ok(())
     }
     /// Development builds never replace themselves, a translocated macOS app is
     /// read-only, and on Linux only AppImage and deb installs can be updated.
@@ -148,10 +177,17 @@ mod desktop {
             ) => bytes.map_err(|e| friendly_error(&e))?,
             () = oversize(watcher) => return Err("更新包体积异常，已取消下载".into()),
         };
+        let target = staged_path(app)?;
+        let write_target = target.clone();
+        // Spill the verified package to app cache so dismissing the toast does
+        // not keep tens of megabytes resident in memory for the whole session.
+        tauri::async_runtime::spawn_blocking(move || write_staged_file(&write_target, &bytes))
+            .await
+            .map_err(|_| "无法暂存下载的更新包".to_string())??;
         let version = update.version.clone();
         let state = app.state::<Updates>();
         if let Ok(mut staged) = state.staged.lock() {
-            *staged = Some((update, bytes));
+            *staged = Some((update, target));
             state.phase.send_replace(Phase::Ready(version.clone()));
             return Ok(Some(version));
         }
@@ -171,6 +207,10 @@ mod desktop {
     pub fn start(app: &AppHandle) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
+            if let Ok(dir) = app.path().app_cache_dir() {
+                let _ =
+                    tauri::async_runtime::spawn_blocking(move || cleanup_staged_files(&dir)).await;
+            }
             // Failures stay silent: being offline must never disturb playback.
             let phase = match supported() {
                 true => stage(&app).await.ok().flatten(),
@@ -317,7 +357,7 @@ mod desktop {
     }
     /// Consumes the staged package; a failed install puts it back for a retry.
     async fn install(state: &Updates) -> Result<(), String> {
-        let (update, bytes) = state
+        let (update, path) = state
             .staged
             .lock()
             .map_err(|_| "更新状态不可用")?
@@ -325,17 +365,28 @@ mod desktop {
             .ok_or("没有已下载的更新")?;
         // Windows exits inside install() once the installer has been launched.
         let installed = tauri::async_runtime::spawn_blocking(move || {
-            update
-                .install(&bytes)
-                .map_err(|_| Box::new((update, bytes)))
+            let Ok(bytes) = std::fs::read(&path) else {
+                return Err(None);
+            };
+            match update.install(&bytes) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&path);
+                    Ok(())
+                }
+                Err(_) => Err(Some(Box::new((update, path)))),
+            }
         })
         .await
         .map_err(|_| "更新安装失败，请稍后重试")?;
         if let Err(staged) = installed {
-            if let Ok(mut slot) = state.staged.lock() {
-                *slot = Some(*staged);
+            if let Some(staged) = staged {
+                if let Ok(mut slot) = state.staged.lock() {
+                    *slot = Some(*staged);
+                }
+                return Err("更新安装失败，请确认应用所在位置可写，或手动下载新版本".into());
             }
-            return Err("更新安装失败，请确认应用所在位置可写，或手动下载新版本".into());
+            state.phase.send_replace(Phase::Idle);
+            return Err("暂存的更新包已失效，请重新检查更新".into());
         }
         Ok(())
     }
@@ -367,6 +418,21 @@ mod desktop {
                     .await
                     .is_err()
             );
+        }
+
+        #[test]
+        fn staged_update_file_replaces_and_cleans_up() {
+            let dir = std::env::temp_dir().join(format!("ting-upd-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let target = dir.join(STAGED_FILE_NAME);
+            write_staged_file(&target, b"first").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"first");
+            write_staged_file(&target, b"second").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"second");
+            assert!(!dir.join(STAGED_TEMP_NAME).exists());
+            cleanup_staged_files(&dir);
+            assert!(!target.exists());
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

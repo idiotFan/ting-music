@@ -292,6 +292,7 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+const IDLE_STAMP_INTERVAL_SECS: u64 = 300;
 fn exchange_webdav(
     path: &Path,
     local: &mut Local,
@@ -301,22 +302,35 @@ fn exchange_webdav(
     use md5::{Digest, Md5};
     let secret = password().ok_or("无法读取已保存的 WebDAV 密码，请重新连接")?;
     let fetched = tauri::async_runtime::block_on(webdav::fetch(&remote, &secret, &local.device))?;
-    let mut merged = local.document.clone();
-    for document in &fetched.documents {
-        merged.merge(document)?;
-    }
-    let payload = serde_json::to_string(&merged).map_err(|_| "无法生成同步文件")?;
+    let merged = if fetched.documents.is_empty() {
+        None
+    } else {
+        let mut doc = local.document.clone();
+        for document in &fetched.documents {
+            doc.merge(document)?;
+        }
+        Some(doc)
+    };
+    let doc_ref = merged.as_ref().unwrap_or(&local.document);
+    let payload = serde_json::to_string(doc_ref).map_err(|_| "无法生成同步文件")?;
     if payload.len() > 16 * 1024 * 1024 {
         return Err("歌单同步数据超过 16 MB 上限".into());
     }
     let digest = format!("{:x}", Md5::digest(payload.as_bytes()));
-    // Received edits and the ETags they came from are committed together,
-    // before this device publishes its merged snapshot.
-    local.document = merged;
-    remote.etags = fetched.etags;
-    local.webdav = Some(remote.clone());
-    save(path, local)?;
-    if !fetched.own || remote.uploaded.as_deref() != Some(digest.as_str()) {
+    let etags_changed = fetched.etags != remote.etags;
+    let state_changed = merged.is_some() || etags_changed;
+    let needs_upload = !fetched.own || remote.uploaded.as_deref() != Some(digest.as_str());
+    if state_changed {
+        // Received edits and the ETags they came from are committed together,
+        // before this device publishes its merged snapshot.
+        if let Some(doc) = merged {
+            local.document = doc;
+        }
+        remote.etags = fetched.etags;
+        local.webdav = Some(remote.clone());
+        save(path, local)?;
+    }
+    if needs_upload {
         let etag = tauri::async_runtime::block_on(webdav::publish(
             &remote,
             &secret,
@@ -330,9 +344,18 @@ fn exchange_webdav(
         };
         remote.uploaded = Some(digest);
     }
+    let stamped = now();
+    let persist_stamp = state_changed
+        || needs_upload
+        || local
+            .last_exchange
+            .is_none_or(|prev| stamped.saturating_sub(prev) >= IDLE_STAMP_INTERVAL_SECS);
     local.webdav = Some(remote);
-    local.last_exchange = Some(now());
-    save(path, local)
+    local.last_exchange = Some(stamped);
+    if persist_stamp {
+        save(path, local)?;
+    }
+    Ok(())
 }
 fn update(
     path: &Path,
@@ -344,20 +367,25 @@ fn update(
     if batches.len() > 2000 {
         return Err("待同步修改过多，请重启后重试".into());
     }
+    let existed = path.exists();
     let mut local = read(path)?;
     if expected_device.is_some_and(|d| d != local.device) {
         return Err("本机同步数据库已变化，暂停同步以保护歌单，请恢复应用数据备份".into());
     }
+    let mut dirty = !existed;
     let mut ack = Vec::new();
     for batch in batches {
         if !local.applied.contains(&batch.id) {
             local.document.apply(&batch, &local.device)?;
             local.applied.insert(batch.id.clone());
+            dirty = true;
         }
         ack.push(batch.id);
     }
     // Acknowledge only after local durability; cloud failures must not lose edits.
-    save(path, &local)?;
+    if dirty {
+        save(path, &local)?;
+    }
     let mut warning = None;
     #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(unused_mut))]
     let mut pending = false;
@@ -661,12 +689,27 @@ mod tests {
         let first = update(&a, vec![], true, None, &password).unwrap();
         assert_eq!(names(&first), ["A 歌单", "B 歌单"]);
 
-        // Unchanged snapshots are neither downloaded nor re-uploaded.
+        // Unchanged snapshots are neither downloaded nor re-uploaded, nor rewritten to disk.
+        let idle_meta_before = std::fs::metadata(&a).unwrap().modified().unwrap();
+        let idle_bytes_before = std::fs::read(&a).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
         store.lock().unwrap().log.clear();
         update(&a, vec![], true, None, &password).unwrap();
         assert_eq!(
             store.lock().unwrap().log,
             ["PROPFIND /dav/Ting/Ting-Sync-v1/"]
+        );
+        assert_eq!(
+            std::fs::metadata(&a).unwrap().modified().unwrap(),
+            idle_meta_before,
+            "unchanged WebDAV poll should not rewrite state.json on disk"
+        );
+        assert_eq!(std::fs::read(&a).unwrap(), idle_bytes_before);
+        update(&a, vec![], false, None, &|| None).unwrap();
+        assert_eq!(
+            std::fs::metadata(&a).unwrap().modified().unwrap(),
+            idle_meta_before,
+            "empty local sync update should not rewrite state.json on disk"
         );
 
         store.lock().unwrap().fail_put = true;

@@ -7,6 +7,7 @@ use reqwest::cookie::{CookieStore, Jar};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -107,8 +108,15 @@ struct LoginState {
     phone: Option<PendingPhone>,
     last_sms_send: Option<Instant>,
 }
+struct PlaylistCacheEntry {
+    fetched: Instant,
+    name: String,
+    ids: Vec<u64>,
+}
 const SMS_COOLDOWN: Duration = Duration::from_secs(60);
 const PHONE_LOGIN_TTL: Duration = Duration::from_secs(600);
+const PLAYLIST_CACHE_TTL: Duration = Duration::from_secs(60);
+const PLAYLIST_CACHE_MAX: usize = 16;
 
 fn phone_identity(phone: &str, country: &str) -> Result<(String, String), String> {
     let phone = phone.trim();
@@ -157,6 +165,7 @@ pub struct Api {
     pending: Mutex<Option<Pending>>,
     auth_gate: tokio::sync::Mutex<()>,
     login_state: Mutex<LoginState>,
+    playlist_cache: Mutex<HashMap<u64, PlaylistCacheEntry>>,
     persist: bool,
 }
 #[derive(Debug, Serialize)]
@@ -439,6 +448,7 @@ impl Api {
             pending: Mutex::new(None),
             auth_gate: tokio::sync::Mutex::new(()),
             login_state: Mutex::new(LoginState::default()),
+            playlist_cache: Mutex::new(HashMap::new()),
             persist,
         })
     }
@@ -521,6 +531,7 @@ impl Api {
             None
         };
         *self.active.locked() = session;
+        self.playlist_cache.locked().clear();
         state.phone = None;
         *self.pending.locked() = None;
         Ok(QrStatus {
@@ -717,6 +728,7 @@ impl Api {
         }
         *self.active.locked() = Session::new(None)?;
         *self.pending.locked() = None;
+        self.playlist_cache.locked().clear();
         Ok(())
     }
     pub async fn search(&self, query: &str, offset: u32) -> Result<SearchResult, String> {
@@ -843,29 +855,24 @@ impl Api {
             .iter()
             .map(|v| v["id"].as_u64().ok_or("歌单包含无法识别的歌曲"))
             .collect::<Result<_, _>>()?;
-        let op;
-        let tracks;
-        if action == "add" {
+        let (op, tracks) = if action == "add" {
             if ids.contains(&track_id) {
                 return Ok(());
             }
-            op = "add";
-            tracks = vec![track_id, track_id];
+            ("add", vec![track_id, track_id])
         } else if action == "remove" {
             if !ids.contains(&track_id) {
                 return Ok(());
             }
-            op = "del";
-            tracks = vec![track_id, track_id];
+            ("del", vec![track_id, track_id])
         } else {
             // Use all IDs, including unplayable tracks and unloaded pages.
             if playlist["trackCount"].as_u64() != Some(ids.len() as u64) {
                 return Err("歌单未完整返回，已取消排序以保护未加载的歌曲".into());
             }
             move_track(&mut ids, track_id, action)?;
-            op = "update";
-            tracks = ids;
-        }
+            ("update", ids)
+        };
         let result = self
             .request(
                 "playlist/manipulate/tracks",
@@ -883,16 +890,61 @@ impl Api {
                 return Err(format!("歌单修改未成功（{code}），请刷新后重试"));
             }
         }
+        self.playlist_cache.locked().remove(&id);
         Ok(())
     }
+    fn cached_playlist(&self, id: u64) -> Option<(String, Vec<u64>)> {
+        let mut cache = self.playlist_cache.locked();
+        if let Some(entry) = cache.get(&id) {
+            if entry.fetched.elapsed() < PLAYLIST_CACHE_TTL {
+                return Some((entry.name.clone(), entry.ids.clone()));
+            }
+            cache.remove(&id);
+        }
+        None
+    }
+    fn cache_playlist(&self, id: u64, name: String, ids: Vec<u64>) {
+        let mut cache = self.playlist_cache.locked();
+        cache.retain(|_, entry| entry.fetched.elapsed() < PLAYLIST_CACHE_TTL);
+        if cache.len() >= PLAYLIST_CACHE_MAX && !cache.contains_key(&id) {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched)
+                .map(|(k, _)| *k)
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(
+            id,
+            PlaylistCacheEntry {
+                fetched: Instant::now(),
+                name,
+                ids,
+            },
+        );
+    }
     pub async fn playlist_tracks(&self, id: u64, offset: usize) -> Result<PlaylistTracks, String> {
-        let body = self
-            .request("v3/playlist/detail", json!({"id":id,"n":100000,"s":0}))
-            .await?;
-        let ids: Vec<u64> = body["playlist"]["trackIds"]
-            .as_array()
-            .map(|v| v.iter().filter_map(|x| x["id"].as_u64()).collect())
-            .unwrap_or_default();
+        let cached = if offset > 0 {
+            self.cached_playlist(id)
+        } else {
+            None
+        };
+        let (name, ids) = match cached {
+            Some(hit) => hit,
+            None => {
+                let body = self
+                    .request("v3/playlist/detail", json!({"id":id,"n":100000,"s":0}))
+                    .await?;
+                let ids: Vec<u64> = body["playlist"]["trackIds"]
+                    .as_array()
+                    .map(|v| v.iter().filter_map(|x| x["id"].as_u64()).collect())
+                    .unwrap_or_default();
+                let name = string(&body["playlist"]["name"]);
+                self.cache_playlist(id, name.clone(), ids.clone());
+                (name, ids)
+            }
+        };
         let batch: Vec<u64> = ids.iter().skip(offset).take(100).copied().collect();
         let songs = if batch.is_empty() {
             vec![]
@@ -908,19 +960,16 @@ impl Api {
                 )
                 .await?;
             let mut songs = songs_from(&detail["songs"]);
-            songs.sort_by_key(|s| {
-                batch
-                    .iter()
-                    .position(|id| *id == s.id)
-                    .unwrap_or(usize::MAX)
-            });
+            let order: HashMap<u64, usize> =
+                batch.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+            songs.sort_by_key(|s| order.get(&s.id).copied().unwrap_or(usize::MAX));
             songs
         };
         Ok(PlaylistTracks {
             songs,
             total: ids.len(),
             next_offset: (offset + batch.len()).min(ids.len()),
-            name: string(&body["playlist"]["name"]),
+            name,
         })
     }
 }
@@ -1226,5 +1275,31 @@ mod tests {
             playback.trial,
             lyric.len()
         );
+    }
+    #[test]
+    fn playlist_cache_enforces_limit_and_ttl() {
+        let api = Api::new().unwrap();
+        for id in 1..=(PLAYLIST_CACHE_MAX as u64 + 4) {
+            api.cache_playlist(id, format!("P{id}"), vec![id * 10, id * 10 + 1]);
+        }
+        assert_eq!(api.playlist_cache.locked().len(), PLAYLIST_CACHE_MAX);
+        assert_eq!(
+            api.cached_playlist(PLAYLIST_CACHE_MAX as u64 + 4),
+            Some((
+                format!("P{}", PLAYLIST_CACHE_MAX + 4),
+                vec![
+                    (PLAYLIST_CACHE_MAX as u64 + 4) * 10,
+                    (PLAYLIST_CACHE_MAX as u64 + 4) * 10 + 1
+                ]
+            ))
+        );
+        if let Some(entry) = api
+            .playlist_cache
+            .locked()
+            .get_mut(&(PLAYLIST_CACHE_MAX as u64 + 4))
+        {
+            entry.fetched = Instant::now() - PLAYLIST_CACHE_TTL - Duration::from_secs(1);
+        }
+        assert_eq!(api.cached_playlist(PLAYLIST_CACHE_MAX as u64 + 4), None);
     }
 }

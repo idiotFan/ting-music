@@ -181,6 +181,7 @@ export function setupThemes() {
     const on = ambientBox.checked;
     writeSetting("ting.ambient", on ? "1" : "0");
     document.documentElement.dataset.ambient = on ? "on" : "off";
+    window.dispatchEvent(new Event("ting:ambient"));
   });
   const update = () => {
     followBox.checked = follow;

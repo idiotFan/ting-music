@@ -220,11 +220,44 @@ fn save_folders(app: &tauri::AppHandle, folders: &[String]) {
     }
 }
 
+fn describe_paths(paths: Vec<PathBuf>, covers: Option<&Path>) -> Vec<LocalTrack> {
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(4);
+    if paths.len() <= 8 || workers <= 1 {
+        return paths.into_iter().map(|p| describe(&p, covers)).collect();
+    }
+    let chunk_size = paths.len().div_ceil(workers);
+    let mut groups: Vec<Vec<LocalTrack>> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for chunk in paths.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|p| describe(p, covers))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut tracks = Vec::with_capacity(paths.len());
+    for group in groups.drain(..) {
+        tracks.extend(group);
+    }
+    tracks
+}
+
 fn describe_all(app: &tauri::AppHandle, paths: Vec<PathBuf>) -> Vec<LocalTrack> {
     let covers = cover_dir(app);
-    paths
+    if let Some(dir) = covers.as_deref() {
+        let _ = app.asset_protocol_scope().allow_directory(dir, false);
+    }
+    describe_paths(paths, covers.as_deref())
         .into_iter()
-        .map(|p| describe(&p, covers.as_deref()))
         .filter(|t| admit_track(app, t))
         .collect()
 }
@@ -234,13 +267,18 @@ fn describe_all(app: &tauri::AppHandle, paths: Vec<PathBuf>) -> Vec<LocalTrack> 
 #[tauri::command]
 pub async fn local_import(app: tauri::AppHandle) -> Result<Vec<LocalTrack>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("导入本地音乐")
-        .add_filter("音频文件", &AUDIO)
-        .blocking_pick_files()
-        .unwrap_or_default();
+    let picker = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        picker
+            .dialog()
+            .file()
+            .set_title("导入本地音乐")
+            .add_filter("音频文件", &AUDIO)
+            .blocking_pick_files()
+            .unwrap_or_default()
+    })
+    .await
+    .map_err(|_| "导入未完成".to_string())?;
     let paths: Vec<PathBuf> = picked
         .into_iter()
         .filter_map(|f| f.into_path().ok())
@@ -261,13 +299,18 @@ pub struct FolderImport {
 #[tauri::command]
 pub async fn local_import_folder(app: tauri::AppHandle) -> Result<FolderImport, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(folder) = app
-        .dialog()
-        .file()
-        .set_title("导入文件夹")
-        .blocking_pick_folder()
-        .and_then(|f| f.into_path().ok())
-    else {
+    let picker = app.clone();
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        picker
+            .dialog()
+            .file()
+            .set_title("导入文件夹")
+            .blocking_pick_folder()
+            .and_then(|f| f.into_path().ok())
+    })
+    .await
+    .map_err(|_| "导入未完成".to_string())?;
+    let Some(folder) = folder else {
         return Ok(FolderImport {
             folder: None,
             tracks: vec![],
@@ -374,6 +417,32 @@ pub async fn local_restore(
         .await
         .map_err(|_| "本地音乐恢复失败".to_string())
 }
+fn prune_orphan_covers(dir: &Path, paths: &[String]) {
+    let active: std::collections::HashSet<String> = paths
+        .iter()
+        .map(|p| format!("{:x}", local_id(p).unsigned_abs()))
+        .collect();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        if !matches!(ext.as_deref(), Some("jpg" | "png")) {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        if stem.is_some_and(|s| !active.contains(s)) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
 fn restore(app: &tauri::AppHandle, paths: &[String]) -> Vec<String> {
     let mut missing = Vec::new();
     for path in paths {
@@ -390,10 +459,9 @@ fn restore(app: &tauri::AppHandle, paths: &[String]) -> Vec<String> {
         }
     }
     if let Some(dir) = cover_dir(app) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                admit(app, &entry.path().to_string_lossy());
-            }
+        let _ = app.asset_protocol_scope().allow_directory(&dir, false);
+        if !paths.is_empty() {
+            prune_orphan_covers(&dir, paths);
         }
     }
     missing
@@ -600,6 +668,38 @@ mod tests {
         let dir = temp("unique");
         std::fs::write(dir.join("a.mp3"), b"x").unwrap();
         assert_eq!(unique(&dir, "a.mp3").file_name().unwrap(), "a (2).mp3");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn parallel_describe_preserves_order_and_prunes_orphan_covers() {
+        let dir = temp("parallel");
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        let mut paths = Vec::new();
+        for i in 0..16 {
+            let file = dir.join(format!("track-{i:02}.wav"));
+            std::fs::write(&file, b"not really audio").unwrap();
+            paths.push(file);
+        }
+        let tracks = describe_paths(paths.clone(), Some(&covers));
+        let names: Vec<_> = tracks.iter().map(|t| t.name.as_str()).collect();
+        let expected: Vec<String> = (0..16).map(|i| format!("track-{i:02}")).collect();
+        assert_eq!(
+            names,
+            expected.iter().map(String::as_str).collect::<Vec<_>>()
+        );
+
+        let kept = paths[0].to_string_lossy().into_owned();
+        let kept_cover = covers.join(format!("{:x}.jpg", local_id(&kept).unsigned_abs()));
+        let orphan_cover = covers.join("deadbeef.png");
+        let note_file = covers.join("keep.txt");
+        std::fs::write(&kept_cover, b"jpg").unwrap();
+        std::fs::write(&orphan_cover, b"png").unwrap();
+        std::fs::write(&note_file, b"txt").unwrap();
+        prune_orphan_covers(&covers, &[kept]);
+        assert!(kept_cover.exists());
+        assert!(!orphan_cover.exists());
+        assert!(note_file.exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

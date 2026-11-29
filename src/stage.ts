@@ -1,4 +1,5 @@
 import { $, icon } from "./dom";
+import { sizedCover } from "./cover-url.mjs";
 import { MOTION, animateContent } from "./motion";
 import { mobileDevice } from "./platform";
 import { readSetting, writeSetting } from "./settings";
@@ -7,11 +8,13 @@ import "./stage.css";
 /**
  * Playback stage controller:
  * - Album-driven ambient aurora palette extracted via an offscreen 24x24 canvas
+ *   (cached in an LRU map and reusing already-decoded covers whenever possible)
  * - Optional Vinyl turntable mode with realistic spin-up / coast-down inertia
- *   (never snaps back to 0deg on pause) and brushed-metal tonearm
+ *   applied directly to the rotating artwork child (never invalidating parent
+ *   custom properties) and brushed-metal tonearm
  * - Choreographed Theater / Focus mode (F) on wide desktop viewports
- * - Unified single-loop rAF clock driving 60/120fps seek smoothing, vinyl
- *   inertia, and subtle ambient drift only when visible & active
+ * - On-demand single-loop rAF clock that stays completely idle unless vinyl
+ *   rotation or wide-desktop ambient drift is actually active
  * - Tactile favorite heart micro-burst
  */
 
@@ -20,6 +23,21 @@ type Rgb = [number, number, number];
 const MAX_VINYL_DPS = 18; // ~33 RPM visual feel (calm, hypnotic, never dizzying)
 const VINYL_ACCEL = 32; // deg/s^2 spin-up torque
 const VINYL_BRAKE = 26; // deg/s^2 natural platter coast-down friction
+const AMBIENT_FRAME_MS = 50; // ~20fps is visually identical for 1.7px/s drift
+const PALETTE_CACHE_MAX = 128;
+
+const paletteCache = new Map<string, [Rgb, Rgb, Rgb]>();
+function rememberPalette(key: string, colors: [Rgb, Rgb, Rgb]) {
+  paletteCache.delete(key);
+  paletteCache.set(key, colors);
+  if (paletteCache.size > PALETTE_CACHE_MAX) {
+    const oldest = paletteCache.keys().next().value;
+    if (oldest !== undefined) paletteCache.delete(oldest);
+  }
+}
+
+let sampleCanvas: HTMLCanvasElement | undefined;
+let sampleCtx: CanvasRenderingContext2D | null = null;
 
 function rgbCss([r, g, b]: Rgb) {
   return `${Math.round(r)} ${Math.round(g)} ${Math.round(b)}`;
@@ -39,11 +57,15 @@ function luminance(r: number, g: number, b: number) {
 function samplePalette(image: HTMLImageElement): [Rgb, Rgb, Rgb] | undefined {
   try {
     const size = 24;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!sampleCanvas) {
+      sampleCanvas = document.createElement("canvas");
+      sampleCanvas.width = size;
+      sampleCanvas.height = size;
+      sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    const ctx = sampleCtx;
     if (!ctx) return undefined;
+    ctx.clearRect(0, 0, size, size);
     ctx.drawImage(image, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
     const buckets = new Map<
@@ -130,8 +152,6 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
 
 export function setupStage(options: {
   audio: HTMLAudioElement;
-  seek: HTMLInputElement;
-  isSeeking: () => boolean;
   ensureLyricsOpen?: () => void;
 }) {
   const root = document.documentElement;
@@ -231,25 +251,36 @@ export function setupStage(options: {
     theaterButton.addEventListener("click", () => setTheater(!theaterMode));
   }
 
-  // Vinyl platter & unified rAF loop state (declared before initial applyVinyl/syncLoop).
+  // Vinyl platter & on-demand rAF loop state.
   let vinylAngle = 0;
   let vinylVelocity = 0;
   let ambientPhase = 0;
-  let lastPct = -1;
+  let lastAmbientFrame = 0;
   let rafId = 0;
   let lastFrame = 0;
 
-  function applyVinylRotation() {
-    if (vinylMode) {
-      nowCover.style.setProperty("--vinyl-deg", `${vinylAngle.toFixed(2)}deg`);
+  function syncCoverNode(node: HTMLElement) {
+    if (vinylMode && !reduced.matches) {
+      node.style.rotate = `${vinylAngle.toFixed(2)}deg`;
     } else {
-      nowCover.style.removeProperty("--vinyl-deg");
+      node.style.removeProperty("rotate");
+    }
+  }
+
+  function applyVinylRotation() {
+    const value = vinylMode ? `${vinylAngle.toFixed(2)}deg` : "";
+    for (let i = 0; i < nowCover.children.length; i++) {
+      const child = nowCover.children[i] as HTMLElement;
+      if (value) child.style.rotate = value;
+      else child.style.removeProperty("rotate");
     }
   }
 
   function clearVinylRotation() {
     vinylVelocity = 0;
-    nowCover.style.removeProperty("--vinyl-deg");
+    for (let i = 0; i < nowCover.children.length; i++) {
+      (nowCover.children[i] as HTMLElement).style.removeProperty("rotate");
+    }
   }
 
   function applyVinyl(animate = false) {
@@ -337,11 +368,15 @@ export function setupStage(options: {
 
   window.addEventListener("resize", () => {
     if (theaterMode && window.innerWidth < 900) setTheater(false);
+    syncLoop();
   });
 
-  // Palette extraction with serial guard so stale covers never overwrite new ones.
+  // Palette extraction with serial guard + LRU cache + reuse of cover.ts images.
   let paletteSerial = 0;
   let lastSeed = "";
+  let pendingCoverSrc = "";
+  let probeTimer = 0;
+
   function setPalette(colors: [Rgb, Rgb, Rgb] | undefined) {
     if (!colors) {
       root.style.removeProperty("--ambient-1");
@@ -369,16 +404,7 @@ export function setupStage(options: {
     ]);
   }
 
-  function updateCover(src: string, seed = "") {
-    const key = src || seed;
-    if (key === lastSeed) return;
-    lastSeed = key;
-    const serial = ++paletteSerial;
-    if (!src) {
-      applyFallbackPalette(seed);
-      return;
-    }
-    applyFallbackPalette(seed || src);
+  function probePalette(src: string, serial: number) {
     const probe = new Image();
     probe.crossOrigin = "anonymous";
     probe.referrerPolicy = "no-referrer";
@@ -386,26 +412,80 @@ export function setupStage(options: {
     probe.onload = () => {
       if (serial !== paletteSerial) return;
       const colors = samplePalette(probe);
-      if (colors) setPalette(colors);
+      if (colors) {
+        rememberPalette(src, colors);
+        setPalette(colors);
+      }
     };
     probe.onerror = () => {};
-    probe.src = src;
+    // Request a tiny thumbnail for color sampling instead of the full artwork.
+    probe.src = sizedCover(src, 120);
   }
 
-  // Unified single-loop rAF stage clock:
-  // 1) Pixel-throttled seek progress smoothing while playing
-  // 2) Realistic vinyl platter spin-up & coast-down inertia (holds exact angle on pause)
-  // 3) Subtle ambient orb drift while playing on wide desktop (freezes cleanly on pause)
+  /** Reuse the already-decoded image from cover.ts to skip a duplicate fetch. */
+  function sampleFromImage(src: string, image: HTMLImageElement) {
+    if (!src || src !== pendingCoverSrc) return;
+    window.clearTimeout(probeTimer);
+    probeTimer = 0;
+    const cached = paletteCache.get(src);
+    if (cached) {
+      setPalette(cached);
+      return;
+    }
+    const colors = samplePalette(image);
+    if (colors) {
+      rememberPalette(src, colors);
+      setPalette(colors);
+      return;
+    }
+    // Cross-origin image without CORS headers tainted the canvas; fall back to
+    // a tiny 120px CORS probe once.
+    probePalette(src, paletteSerial);
+  }
+
+  function updateCover(src: string, seed = "") {
+    const key = src || seed;
+    if (key === lastSeed) return;
+    lastSeed = key;
+    pendingCoverSrc = src;
+    window.clearTimeout(probeTimer);
+    probeTimer = 0;
+    const serial = ++paletteSerial;
+    if (!src) {
+      applyFallbackPalette(seed);
+      return;
+    }
+    const cached = paletteCache.get(src);
+    if (cached) {
+      setPalette(cached);
+      return;
+    }
+    applyFallbackPalette(seed || src);
+    // Give cover.ts a short window to hand over its decoded image before
+    // falling back to a tiny 120px CORS probe.
+    probeTimer = window.setTimeout(() => {
+      probeTimer = 0;
+      if (serial === paletteSerial && pendingCoverSrc === src)
+        probePalette(src, serial);
+    }, 180);
+  }
+
+  // On-demand rAF stage clock: stays completely idle unless either
+  // 1) Vinyl platter is spinning or coasting down, OR
+  // 2) Wide-desktop ambient aura is enabled and playing.
   const isPlaying = () =>
     !options.audio.paused &&
     !options.audio.ended &&
     options.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
 
+  const ambientActive = () =>
+    !mobileDevice && window.innerWidth >= 900 && root.dataset.ambient === "on";
+
   function needsLoop() {
     if (document.hidden || reduced.matches) return false;
-    if (isPlaying()) return true;
-    // Keep coasting vinyl platter smoothly down to 0 deg/s after pause.
-    if (vinylMode && vinylVelocity > 0.05) return true;
+    const playing = isPlaying();
+    if (vinylMode && (playing || vinylVelocity > 0.05)) return true;
+    if (playing && ambientActive()) return true;
     return false;
   }
 
@@ -415,26 +495,7 @@ export function setupStage(options: {
     lastFrame = now;
     const playing = isPlaying();
 
-    // 1) Smooth seek bar progress (throttled to visually meaningful delta).
-    const { audio, seek, isSeeking } = options;
-    if (
-      playing &&
-      !isSeeking() &&
-      Number.isFinite(audio.duration) &&
-      audio.duration > 0
-    ) {
-      const pct = Math.min(
-        100,
-        Math.max(0, (audio.currentTime / audio.duration) * 100),
-      );
-      if (Math.abs(pct - lastPct) >= 0.08) {
-        lastPct = pct;
-        seek.style.setProperty("--fill", `${pct.toFixed(2)}%`);
-        seek.value = String(audio.currentTime);
-      }
-    }
-
-    // 2) Vinyl platter inertia physics (only when Vinyl mode is active).
+    // 1) Vinyl platter inertia physics (only when Vinyl mode is active).
     if (vinylMode) {
       const target = playing ? MAX_VINYL_DPS : 0;
       if (vinylVelocity < target) {
@@ -448,39 +509,42 @@ export function setupStage(options: {
       }
     }
 
-    // 3) Gentle ambient orb drift on wide desktop while playing (never teleports on pause).
-    if (
-      playing &&
-      !mobileDevice &&
-      window.innerWidth >= 900 &&
-      root.dataset.ambient === "on"
-    ) {
+    // 2) Gentle ambient orb drift on wide desktop while playing (~20fps).
+    if (playing && ambientActive()) {
       ambientPhase += dt * 0.22;
-      const ax = Math.sin(ambientPhase) * 24;
-      const ay = Math.cos(ambientPhase * 0.78) * 18;
-      const bx = Math.cos(ambientPhase * 0.65) * -26;
-      const by = Math.sin(ambientPhase * 0.84) * -20;
-      const cx = Math.sin(ambientPhase * 0.92 + 1.4) * 18;
-      const cy = Math.cos(ambientPhase * 0.7 + 0.8) * 16;
-      orbA.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0)`;
-      orbB.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
-      orbC.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
+      if (!lastAmbientFrame || now - lastAmbientFrame >= AMBIENT_FRAME_MS) {
+        lastAmbientFrame = now;
+        const ax = Math.sin(ambientPhase) * 24;
+        const ay = Math.cos(ambientPhase * 0.78) * 18;
+        const bx = Math.cos(ambientPhase * 0.65) * -26;
+        const by = Math.sin(ambientPhase * 0.84) * -20;
+        const cx = Math.sin(ambientPhase * 0.92 + 1.4) * 18;
+        const cy = Math.cos(ambientPhase * 0.7 + 0.8) * 16;
+        orbA.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0)`;
+        orbB.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0)`;
+        orbC.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
+      }
     }
 
     if (needsLoop()) rafId = requestAnimationFrame(tick);
-    else lastFrame = 0;
+    else {
+      lastFrame = 0;
+      lastAmbientFrame = 0;
+    }
   }
 
   function syncLoop() {
     if (needsLoop()) {
       if (!rafId) {
         lastFrame = 0;
+        lastAmbientFrame = 0;
         rafId = requestAnimationFrame(tick);
       }
     } else if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
       lastFrame = 0;
+      lastAmbientFrame = 0;
     }
   }
 
@@ -492,11 +556,9 @@ export function setupStage(options: {
     "emptied",
     "seeked",
   ])
-    options.audio.addEventListener(event, () => {
-      if (event === "seeked" || event === "emptied") lastPct = -1;
-      syncLoop();
-    });
+    options.audio.addEventListener(event, syncLoop);
   document.addEventListener("visibilitychange", syncLoop);
+  window.addEventListener("ting:ambient", syncLoop);
   reduced.addEventListener("change", () => {
     if (reduced.matches) clearVinylRotation();
     syncLoop();
@@ -525,6 +587,8 @@ export function setupStage(options: {
 
   return {
     updateCover,
+    sampleFromImage,
+    syncCoverNode,
     burstHeart,
     isTheater: () => theaterMode,
     setTheater,

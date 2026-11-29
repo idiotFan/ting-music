@@ -232,6 +232,12 @@ fn toggle_mini(app: &AppHandle) -> tauri::Result<bool> {
         .always_on_top(true)
         .skip_taskbar(true)
         .build()?;
+    let main_app = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            command(&main_app, "mini-closed");
+        }
+    });
     if let Ok(Some(monitor)) = window.current_monitor() {
         let scale = monitor.scale_factor();
         let size = monitor.size().to_logical::<f64>(scale);

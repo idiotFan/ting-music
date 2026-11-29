@@ -1,3 +1,15 @@
+## 1.1.3 全面性能优化 · 2026-11-29
+
+公开版本 1.1.3，Apple 构建号 1010301，Android versionCode 1001003。
+
+- **舞台渲染与 GPU / 动画开销**：移除 `.ambient-orb`（`blur(56px)`）与 `.now-cover-bloom`（`blur(42px)`）的全屏高斯模糊滤镜，改为纯多停靠点径向渐变 + `contain: strict` + GPU `transform` 缩放，去掉 `.stage-ambient` 的 `mask-image` 离屏合成；黑胶旋转不再每帧改写父节点 `--vinyl-deg` 引发整棵子树样式重算，改为直接更新子图 `style.rotate`，仅在黑胶播放期间启用 `will-change: rotate`；`stage.ts` 的 rAF 循环严格按需启停（关闭黑胶且关闭氛围灯或窄窗时完全停转，氛围灯漂移限频至约 20 fps），消除与主播放器的重复 `#seek` 更新，封面取色改用 128 项 LRU 缓存并直接复用 `<img>` 已解码像素（避免二次下载封面）。
+- **歌词与滚动合成**：移除 `#lyrics p[data-line].current` 的字重变化避免每句切词触发文本重排，`lyrics.ts` 缓存歌词行引用并改为 O(1) 增量更新；移除滚动顶栏 `.section-top`、多选工具栏 `#selection-bar` 与剧场歌词面板的 `backdrop-filter: blur(...)` 以及悬浮条的 `backdrop-filter` 过渡。
+- **大列表虚拟滚动、DOM 增量同步与缩略图**：抽离 `src/song-list.ts`，超过 300 首自动开启虚拟滚动（3,000 / 5,000 首长列表仅挂载视口附近约 15–45 行，回收池上限 200 行，rAF 合并滚动与 `ResizeObserver` 测量行高）；用 O(1) 字符串指纹替代整行 `JSON.stringify`；新增 `favoriteKeys` Set 与单槽缓存 `list()`/`songByKey()`，切歌、收藏、多选改为定向更新变化行；列表筛选支持 IME 组合输入保护与大列表 100ms 防抖（清空与切换排序立即同步）；新增 `src/cover-url.mjs` 按展示尺寸请求网易云 `?param=NxN` 与 QQ `T002R150/300/500M000` 缩略图。
+- **冷启动、播放请求、IPC 与存储**：去除启动前阻塞 UI 挂载的 `await systemMediaBackend()`，改为同步挂载界面后异步接入原生媒体后端；恢复非发现页视图时跳过默认冷启动搜索；队列保存（`ting.queue`）200ms 防抖并在 `pagehide` / `beforeunload` / 隐藏时强制落盘；媒体封面缓存 64 项 LRU + 并发去重 + 懒生成占位图；网易云最高音质探测改为优先母带再分组并行探测；迷你播放器关闭时停止每 700ms 一次的 `player-state` IPC（含 Rust 侧窗口销毁回调）；批量下载完成后合并本地重扫；`acceptSyncLibrary` 改用结构比较，内容无变化时跳过 `localStorage` 写入。
+- **Rust 后端**：`sync.rs` 跳过无变化的本地写盘与空闲 WebDAV 轮询的重复 `fsync`（空闲时间戳每 5 分钟最多落盘一次）；`netease.rs` 为歌单翻页增加 60 秒 / 16 项 `trackIds` 缓存并用 HashMap 做 O(1) 排序；`updater.rs` 将已校验的待安装更新包暂存到应用缓存磁盘而非常驻数十 MB 内存；`local.rs` 多文件标签解析改用有界多线程并行、文件/目录对话框移入 `spawn_blocking`、封面目录按单条目录规则放行并清理孤儿封面。
+- **本地验证（Linux 环境）**：`npm run format:check`、`npm run build`、`npm test`（37 项通过，含新增缩略图测试）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`（73 项通过 / 0 失败 / 10 项联网或样本用例忽略，含新增的空闲同步不写盘、歌单缓存 TTL、并行扫描与孤儿封面清理、更新包磁盘暂存测试）、`scripts/infrastructure-test.py`（5 项通过）、`scripts/check-release.mjs` 与 `gitleaks` 源码扫描通过；Playwright 全量 205 项（含新增 `tests/performance.spec.ts` 3 项性能回归）在 Linux Chromium 上通过 203 项、跳过 1 项，仅 Linux 必挂的 `tests/themes.spec.ts` macOS 交通灯留白用例失败（交由 macOS CI 全量验证）。
+- **未实机**：macOS / Windows / iOS / Android 真机播放功耗与 GPU 帧率实测、真实账号云歌单翻页与多端 WebDAV / iCloud 长时间运行尚未在真机手工验收，桌面多平台安装包与 macOS Playwright 回归由 GitHub Actions CI 完成。
+
 ## 1.0.1 坚果云 WebDAV 409 / Linux 老系统兼容 · 2026-10-08
 
 公开版本 1.0.1，Apple 构建号 1000101，Android versionCode 1000001。

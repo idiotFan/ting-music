@@ -24,14 +24,20 @@ pub struct Downloads {
 }
 impl Downloads {
     pub(crate) fn begin_download(&self) -> Result<Guard, &'static str> {
-        if self
-            .active
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < MAX_DOWNLOADS).then_some(n + 1)
-            })
-            .is_err()
-        {
-            return Err("已有两首歌曲正在下载，请稍候");
+        let mut current = self.active.load(Ordering::SeqCst);
+        loop {
+            if current >= MAX_DOWNLOADS {
+                return Err("已有两首歌曲正在下载，请稍候");
+            }
+            match self.active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
         }
         if self.installing.load(Ordering::SeqCst) {
             self.active.fetch_sub(1, Ordering::SeqCst);

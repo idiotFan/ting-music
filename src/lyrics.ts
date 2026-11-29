@@ -17,12 +17,20 @@ export function setupLyrics(
   let index = -1,
     frame = 0,
     manual = false;
+  let lines: HTMLElement[] = [];
+  function readLines(): HTMLElement[] {
+    if (!lines.length || !lines[0]?.isConnected) {
+      lines = Array.from(box.querySelectorAll<HTMLElement>("[data-line]"));
+    }
+    return lines;
+  }
   const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
   const reduced = () => motionPreference.matches;
   function center(instant = false) {
     cancelAnimationFrame(frame);
     if (panel.hidden || manual) return;
-    const line = box.querySelector<HTMLElement>(`[data-line="${index}"]`);
+    const all = readLines();
+    const line = index >= 0 ? all[index] : undefined;
     if (!line) return;
     const target = Math.min(
         Math.max(0, box.scrollHeight - box.clientHeight),
@@ -46,15 +54,25 @@ export function setupLyrics(
     }
     frame = requestAnimationFrame(tick);
   }
+  function applyLine(line: HTMLElement, i: number, active: number) {
+    const isCurrent = i === active;
+    line.classList.toggle("current", isCurrent);
+    line.classList.toggle("near", active >= 0 && Math.abs(i - active) === 1);
+    line.classList.toggle("past", active >= 0 && i < active);
+    line.setAttribute("aria-current", String(isCurrent));
+  }
   function sync(next: number, instant = false, force = false) {
     if (next === index && !force) return;
+    const prev = index;
     index = next;
-    box.querySelectorAll<HTMLElement>("[data-line]").forEach((line, i) => {
-      line.classList.toggle("current", i === index);
-      line.classList.toggle("near", Math.abs(i - index) === 1);
-      line.classList.toggle("past", i < index);
-      line.setAttribute("aria-current", String(i === index));
-    });
+    const all = readLines();
+    if (force || prev < 0 || next < 0 || prev >= all.length) {
+      for (let i = 0; i < all.length; i++) applyLine(all[i], i, index);
+    } else {
+      const lo = Math.max(0, Math.min(prev, next) - 1);
+      const hi = Math.min(all.length - 1, Math.max(prev, next) + 1);
+      for (let i = lo; i <= hi; i++) applyLine(all[i], i, index);
+    }
     center(instant);
   }
   let opened = false,
@@ -250,6 +268,7 @@ export function setupLyrics(
     reset: () => {
       cancelAnimationFrame(frame);
       index = -1;
+      lines = [];
       manual = false;
       box.classList.remove("browsing");
       follow.hidden = true;

@@ -158,7 +158,10 @@ export function setupDownloads(o: Options) {
       if (result.warnings.length) item.message = result.warnings.join("；");
       changed(item, result);
       clearTimeout(savedTimer);
-      savedTimer = window.setTimeout(o.saved, 300);
+      const busyMore = items.some(
+        (i) => i.status === "waiting" || i.status === "active",
+      );
+      savedTimer = window.setTimeout(o.saved, busyMore ? 1500 : 250);
     } catch (e) {
       item.status = "failed";
       item.message = e instanceof Error ? e.message : String(e);
