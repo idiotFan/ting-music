@@ -259,7 +259,8 @@ test("iPhone native feel: icon Tab Bar, haptics, long-press song sheet, swipe-do
       }),
     );
   });
-  await page.waitForTimeout(480);
+  // Hold until the long-press Action Sheet pops up (420ms threshold), then release finger.
+  await expect(page.locator("#library-dialog")).toBeVisible();
   await page.evaluate(() => {
     const row = document.querySelector<HTMLElement>(".song-row")!;
     const touch = new Touch({
