@@ -91,6 +91,10 @@ import { setupPlaybackState } from "./playback-state";
 import { setupStage } from "./stage";
 import { setupKeyboardShortcuts } from "./keyboard";
 import { createSongList, type RowSyncState } from "./song-list";
+import { setupNativeFeel } from "./native-feel";
+import { setupNativeSelects } from "./native-select";
+import { setupMobileStage } from "./mobile-stage";
+import "./native-feel.css";
 import { setupSync } from "./sync";
 import {
   needsNativeMediaBackend,
@@ -405,7 +409,7 @@ $("#app").innerHTML = `
   .join(
     "",
   )}</select></div><div id="download-info" hidden><span id="download-status" role="status"></span><button id="download-folder" class="quiet">打开文件夹</button></div></section>
-<nav aria-label="音乐导航"><button data-view="discover" class="active">搜索</button><button data-view="playlists">歌单</button><button data-view="favorites">收藏<span id="fav-count">0</span></button><button data-view="local">本地</button><button data-view="queue">队列<span id="queue-count">0</span></button></nav>
+<nav aria-label="音乐导航"><button data-view="discover" class="active"><span class="nav-icon" aria-hidden="true">${icon("Search")}</span><span class="nav-label">搜索</span></button><button data-view="playlists"><span class="nav-icon" aria-hidden="true">${icon("Library")}</span><span class="nav-label">歌单</span></button><button data-view="favorites"><span class="nav-icon" aria-hidden="true">${icon("Heart")}</span><span class="nav-label">收藏</span><span id="fav-count">0</span></button><button data-view="local"><span class="nav-icon" aria-hidden="true">${icon("FolderOpen")}</span><span class="nav-label">本地</span></button><button data-view="queue"><span class="nav-icon" aria-hidden="true">${icon("ListMusic")}</span><span class="nav-label">队列</span><span id="queue-count">0</span></button></nav>
 <main><div class="topbar"><form id="search-form" role="search"><label class="sr-only" for="search">搜索歌曲或歌手</label>${icon("Search")}<input id="search" placeholder="搜索歌曲、歌手…" maxlength="100" autocomplete="off"/><select id="search-source" aria-label="搜索平台"><option value="netease">网易云</option><option value="qq">QQ音乐</option><option value="all">两个平台</option></select><button class="search-submit" aria-label="搜索" type="submit">搜索</button></form><button id="import-top" class="quiet" hidden>${icon("Plus")}导入</button><button id="import-folder" class="quiet" hidden title="导入整个文件夹，以后启动自动发现新歌">${icon("FolderOpen")}文件夹</button></div><div class="section-top"><button id="back-button" class="quiet" aria-label="返回歌单列表" hidden>${icon("ChevronLeft")}歌单</button><h2 id="section-title">搜索结果<span id="result-count"></span></h2><button id="refresh-playlists" class="quiet" hidden>刷新</button><button id="new-playlist" class="outline" hidden>＋ 新建</button><button id="manage-playlist" class="quiet" hidden>管理</button><button id="copy-playlist" class="quiet" hidden aria-label="复制为本机歌单" title="复制为本机歌单，之后可自由增删">${icon("Copy")}复制</button><button id="select-mode" class="quiet" aria-label="选择多首" title="选择多首" hidden aria-pressed="false">${icon("ListChecks")}选择</button><button id="clear-list" class="quiet" aria-label="清空" title="清空" hidden>${icon("Trash2")}清空</button><button id="download-all" class="quiet" aria-label="下载全部" title="下载这里的全部歌曲" hidden>${icon("Download")}下载</button><button id="enqueue-all" class="quiet" aria-label="全部加入队列" title="全部加入队列" hidden>${icon("ListPlus")}加入队列</button><button id="play-all" class="outline">${icon("Play")}播放全部</button></div><div class="main-scroll"><section class="library"><div id="discover-tools"><div id="search-kinds" class="segmented" role="tablist" aria-label="搜索类型">${[
   ["song", "单曲"],
   ["artist", "歌手"],
@@ -2966,7 +2970,28 @@ audio.addEventListener("error", () => {
 });
 window.addEventListener("offline", () => toast("网络已断开，本地音乐仍可播放"));
 // iOS has no system back control; the left-edge swipe mirrors the back button.
-if (mobileDevice) setupBackGesture(() => isDetail(view), goBack);
+const mobileStage = setupMobileStage({
+  hasSong: () => !!current,
+  isVinyl: () => stage.isVinyl(),
+  onToggleVinyl: () => stage.setVinyl(!stage.isVinyl()),
+  onStateChange: () => stage.syncMobileStage(),
+});
+setupNativeFeel({
+  isSelecting: () => selecting,
+  onSongLongPress: (key) => {
+    const song = songByKey(key);
+    if (song) library.songMenu(song);
+  },
+  onCurrentSongMenu: () => {
+    if (current) library.songMenu(current);
+  },
+  onCloseLyrics: () => {
+    if (!$("#lyrics-panel").hidden) void lyricFollower.setOpen(false);
+  },
+});
+setupNativeSelects();
+if (mobileDevice)
+  setupBackGesture(() => isDetail(view) && !mobileStage.isOpen(), goBack);
 setupAccount({
   cloud,
   toast,

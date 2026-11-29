@@ -1,4 +1,5 @@
 import { animateContent, openDialog, closeDialog } from "./motion";
+import { syncNativeAppearance } from "./native-feel";
 import { readSetting, writeSetting } from "./settings";
 export const themes = [
   {
@@ -147,6 +148,7 @@ function apply(id: string) {
     root.style.setProperty("--" + key, t[key]);
   root.style.setProperty("--on-accent", t.dark ? "#14201b" : "#ffffff");
   root.style.setProperty("--error", t.dark ? "#efa6a2" : "#9b443d");
+  syncNativeAppearance(!!t.dark, t.bg);
   selected = id;
 }
 apply(selected);

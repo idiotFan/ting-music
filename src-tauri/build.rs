@@ -73,6 +73,8 @@ fn main() {
             "backup_save",
             "backup_open",
             "diagnostics",
+            "set_native_appearance",
+            "native_haptic",
         ]),
     ))
     .expect("failed to run tauri-build");

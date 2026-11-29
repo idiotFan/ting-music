@@ -22,7 +22,7 @@ _截图为 macOS 实机运行画面（0.9.7），账号信息已收敛为首字�
 - **自适应布局**：窄窗口单栏；拉宽后列表 / 播放器两栏，大封面居中；打开歌词成三栏，每栏宽度可拖拽并记忆；平板与手机横屏同样适配。
 - **11 套主题**并可跟随系统深浅色，系统媒体控制（macOS / iOS 控制中心、Windows SMTC、Linux MPRIS、Android MediaSession），本地音频离线播放。
 
-**当前版本 1.1.3**（iOS 构建 1010301，Android versionCode 1001003）。macOS 需 15+ Apple Silicon；iOS 16+ 为开发签名真机版；Windows / Linux / Android 由 CI 构建。
+**当前版本 1.1.4**（iOS 构建 1010401，Android versionCode 1001004）。macOS 需 15+ Apple Silicon；iOS 16+ 为开发签名真机版；Windows / Linux / Android 由 CI 构建。
 
 ## 功能细节
 

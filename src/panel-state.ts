@@ -19,6 +19,7 @@ export type PlayerCommand =
   | "lyrics-closed"
   | "lyrics-lock"
   | "show"
+  | "settings"
   | "hello"
   | "mini-closed"
   | "lyrics-hello";

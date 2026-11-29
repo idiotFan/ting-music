@@ -11,6 +11,7 @@ mod http;
 mod local;
 mod lock;
 mod mobile;
+mod native_ui;
 pub mod netease;
 mod qq;
 mod secret_store;
@@ -299,7 +300,9 @@ pub fn run() {
             desktop::download_dir,
             desktop::backup_save,
             desktop::backup_open,
-            desktop::diagnostics
+            desktop::diagnostics,
+            native_ui::set_native_appearance,
+            native_ui::native_haptic
         ])
         .build(tauri::generate_context!())
         .expect("Ting could not start")

@@ -119,6 +119,109 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let bindings: HashMap<String, String> =
         serde_json::from_value(prefs["shortcuts"].clone()).unwrap_or_default();
     let _ = register(app, &bindings);
+    #[cfg(target_os = "macos")]
+    setup_macos_menu(app)?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn setup_macos_menu(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::Submenu;
+    let about = PredefinedMenuItem::about(app, Some("关于 听 · Ting"), None)?;
+    let settings = MenuItem::with_id(app, "app-settings", "设置…", true, Some("CmdOrCtrl+,"))?;
+    let services = PredefinedMenuItem::services(app, Some("服务"))?;
+    let hide = PredefinedMenuItem::hide(app, Some("隐藏 听 · Ting"))?;
+    let hide_others = PredefinedMenuItem::hide_others(app, Some("隐藏其他"))?;
+    let show_all = PredefinedMenuItem::show_all(app, Some("全部显示"))?;
+    let quit = PredefinedMenuItem::quit(app, Some("退出 听 · Ting"))?;
+    let app_menu = Submenu::with_items(
+        app,
+        "听 · Ting",
+        true,
+        &[
+            &about,
+            &PredefinedMenuItem::separator(app)?,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &services,
+            &PredefinedMenuItem::separator(app)?,
+            &hide,
+            &hide_others,
+            &show_all,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+
+    let undo = PredefinedMenuItem::undo(app, Some("撤销"))?;
+    let redo = PredefinedMenuItem::redo(app, Some("重做"))?;
+    let cut = PredefinedMenuItem::cut(app, Some("剪切"))?;
+    let copy = PredefinedMenuItem::copy(app, Some("拷贝"))?;
+    let paste = PredefinedMenuItem::paste(app, Some("粘贴"))?;
+    let select_all = PredefinedMenuItem::select_all(app, Some("全选"))?;
+    let edit_menu = Submenu::with_items(
+        app,
+        "编辑",
+        true,
+        &[
+            &undo,
+            &redo,
+            &PredefinedMenuItem::separator(app)?,
+            &cut,
+            &copy,
+            &paste,
+            &select_all,
+        ],
+    )?;
+
+    let toggle = MenuItem::with_id(app, "app-toggle", "播放 / 暂停", true, None::<&str>)?;
+    let prev = MenuItem::with_id(app, "app-previous", "上一首", true, Some("CmdOrCtrl+Left"))?;
+    let next = MenuItem::with_id(app, "app-next", "下一首", true, Some("CmdOrCtrl+Right"))?;
+    let lyrics = MenuItem::with_id(app, "app-lyrics", "桌面歌词", true, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "app-mini", "迷你播放器", true, None::<&str>)?;
+    let playback_menu = Submenu::with_items(
+        app,
+        "播放",
+        true,
+        &[
+            &toggle,
+            &prev,
+            &next,
+            &PredefinedMenuItem::separator(app)?,
+            &lyrics,
+            &mini,
+        ],
+    )?;
+
+    let minimize = PredefinedMenuItem::minimize(app, Some("最小化"))?;
+    let maximize = PredefinedMenuItem::maximize(app, Some("缩放"))?;
+    let close = PredefinedMenuItem::close_window(app, Some("关闭窗口"))?;
+    let window_menu = Submenu::with_items(
+        app,
+        "窗口",
+        true,
+        &[
+            &minimize,
+            &maximize,
+            &PredefinedMenuItem::separator(app)?,
+            &close,
+        ],
+    )?;
+
+    let bar = Menu::with_items(app, &[&app_menu, &edit_menu, &playback_menu, &window_menu])?;
+    app.set_menu(bar)?;
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        "app-settings" => {
+            show_main(app);
+            command(app, "settings");
+        }
+        "app-toggle" => command(app, "toggle"),
+        "app-previous" => command(app, "previous"),
+        "app-next" => command(app, "next"),
+        "app-lyrics" => command(app, "lyrics"),
+        "app-mini" => spawn_mini(app),
+        _ => {}
+    });
     Ok(())
 }
 

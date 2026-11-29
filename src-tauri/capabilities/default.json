@@ -60,6 +60,8 @@
     "allow-download-dir",
     "allow-backup-save",
     "allow-backup-open",
-    "allow-diagnostics"
+    "allow-diagnostics",
+    "allow-set-native-appearance",
+    "allow-native-haptic"
   ]
 }

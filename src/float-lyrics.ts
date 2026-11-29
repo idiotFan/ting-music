@@ -17,6 +17,8 @@ let size = Number(localStorage.getItem("ting.float-size")) || 30;
 root.innerHTML = `<div class="float-strip" data-tauri-drag-region><p id="float-line" data-tauri-drag-region>听 · Ting</p><p id="float-next" data-tauri-drag-region></p><div class="float-tools"><button data-size="-1" aria-label="缩小字号">A−</button><button data-size="1" aria-label="放大字号">A+</button><button data-lock aria-label="锁定">锁定</button><button data-close aria-label="关闭桌面歌词">${icon("X")}</button></div></div>`;
 const applySize = () => root.style.setProperty("--float-size", `${size}px`);
 applySize();
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener("dragstart", (e) => e.preventDefault());
 const send = (cmd: PlayerCommand) => void emitTo("main", "player-command", cmd);
 root.addEventListener("click", (e) => {
   const el = e.target as HTMLElement;

@@ -1,3 +1,13 @@
+## 1.1.4 原生质感升级（iOS & macOS）· 2026-11-29
+
+公开版本 1.1.4，Apple 构建号 1010401，Android versionCode 1001004。
+
+- **全局清除网页属性与原生基础体验**：新增 `src/native-feel.css` 与 `src/native-feel.ts`，全局禁选（`user-select: none`）、关闭长按菜单（`-webkit-touch-callout: none`）、去除点击蓝灰高亮、全局 `overscroll-behavior: none`，仅对输入控件与 `.selectable-text` 放行文本选择；阻止图片 / SVG 拖拽幽灵图（保留队列拖拽排序）；Tauri 壳内屏蔽默认 WebView 右键菜单（保留输入框编辑菜单与桌面播放区右键歌曲菜单）；等宽数字（`tabular-nums`）、深色字体平滑、桌面端非活跃窗口失焦降饱和度、原生系统箭头光标与克制的细滚动条。
+- **原生壳深度桥接（Objective-C / Rust / Android）**：扩展 `src-tauri/native/page_scale.m`、`src-tauri/src/native_ui.rs` 与 `src-tauri/Info.ios.plist`（启用 `UIViewControllerBasedStatusBarAppearance`），关闭 WKWebView 左右滑动导航与链接预览，并关闭 iOS 外层 `scrollView` 橡皮筋与滚动条防止露白边；新增 `set_native_appearance` 命令按当前主题同步 WKWebView / UIWindow / NSWindow 底色、`overrideUserInterfaceStyle`（动态切换 iOS 状态栏深浅字色与键盘外观）及 Windows/Linux 窗口主题；新增 `native_haptic` 命令接入 iOS Taptic Engine（`UISelectionFeedbackGenerator` / `UIImpactFeedbackGenerator` / `UINotificationFeedbackGenerator`）与 macOS Force Touch 轻震；`src-tauri/src/desktop.rs` 新增 macOS 原生顶部菜单栏（关于、`Cmd+,` 设置、编辑、播放、窗口）；`MainActivity.kt` 同步适配关闭原生动作表与收起手机全屏播放页。
+- **iOS 原生交互与全屏播放舞台**：新增 `src/mobile-stage.ts` 与 `src/native-select.ts`。手机底部导航改为 iOS 图标 + 短标签 Tab Bar（含角标数字胶囊）；全站原生 `<select>` 在真实点击时替换为桌面原生风格 Popover 菜单 / iOS Action Sheet 动作表（保留底层 DOM 兼容无障碍与测试）；支持长按歌曲行（420ms + medium 触觉）呼出歌曲动作表、点击顶部空栏平滑回顶、所有手机底部弹窗与全屏歌词支持交互式跟手下拉关闭与轻点遮罩关闭；手机竖屏轻点迷你播放栏封面或歌名可展开全屏「正在播放」舞台（专辑取色背景、黑胶唱片开关、音效/音质底栏、顶部 HUD 提示条与跟手下滑收起）。
+- **本地验证（Linux 环境）**：`npm run format:check`、`npm run build`、`npm test`（37 项通过）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`（75 项通过 / 0 失败 / 10 项联网或样本用例忽略，含新增 `native_ui` 颜色解析与触觉映射测试）、`scripts/infrastructure-test.py`（5 项通过）、`scripts/check-release.mjs` 与 `gitleaks` 源码及历史扫描通过；Playwright 全量 207 项（含新增 `tests/native-feel.spec.ts` 2 项 Mac/iPhone 原生质感回归，以及 `tests/native-feel.spec.ts` 连续 3 轮 6/6 压力复验）在 Linux Chromium 上仅已知 Linux 必挂的 `tests/themes.spec.ts` macOS 交通灯留白用例失败，其余 205 项全部通过（1 项跳过），并已人工目视核验 iPhone 主界面、Action Sheet、全屏播放页与黑胶模式截图。
+- **未实机**：iPhone 真机上的 Taptic Engine 触觉手感、动态状态栏 / 键盘深浅切换、WKWebView 外壳无露白、Xcode 真机编译打包以及 macOS 真机顶部菜单栏与 Force Touch 反馈尚未在本机 Apple 硬件手工验收；桌面多平台编译（含 macOS Objective-C / Rust 原生桥接）与全量 macOS Playwright 回归由 GitHub Actions CI 完成。
+
 ## 1.1.3 全面性能优化 · 2026-11-29
 
 公开版本 1.1.3，Apple 构建号 1010301，Android versionCode 1001003。

@@ -149,6 +149,9 @@ export function setupDesktopBridge(o: Context) {
           clearTimeout(stateTimer);
           stateTimer = 0;
           return;
+        case "settings":
+          $("#settings-button").click();
+          return;
         case "show": {
           const w = getCurrentWindow();
           void w.show().then(() => w.setFocus());

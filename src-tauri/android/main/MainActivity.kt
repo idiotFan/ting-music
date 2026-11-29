@@ -28,13 +28,17 @@ class MainActivity : TauriActivity() {
                     (() => {
                       const dialog = document.querySelector('dialog[open]');
                       if (dialog) {
-                        const close = dialog.querySelector('.dialog-close');
+                        const close = dialog.querySelector('.dialog-close, .native-sheet-cancel');
                         if (close && !close.disabled) close.click();
                         return true;
                       }
                       const lyrics = document.querySelector('#lyrics-panel');
                       if (lyrics && !lyrics.hidden) {
                         document.querySelector('#lyrics-close')?.click();
+                        return true;
+                      }
+                      if (document.body.classList.contains('mobile-stage-open')) {
+                        document.querySelector('#mobile-stage-close')?.click();
                         return true;
                       }
                       // Playlist detail: use the in-page back button so scroll

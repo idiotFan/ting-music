@@ -1,0 +1,744 @@
+/* ==========================================================================
+   Ting 1.1.4 · Native App Feel System (iOS & macOS)
+   Eliminates residual web-browser behaviors (accidental selection, drag ghosts,
+   browser dropdowns, web hand cursors) and elevates iPhone & Mac ergonomics
+   to first-class native app polish.
+   ========================================================================== */
+
+/* ---- 1. Global App-Grade Selection, Touch & Drag Hygiene ------------------ */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+/* Explicit text selection whitelist for inputs and selectable diagnostics. */
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not(
+    [type="button"]
+  ):not([type="submit"]),
+textarea,
+[contenteditable="true"],
+.selectable-text {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+img,
+svg {
+  -webkit-user-drag: none;
+}
+
+/* Crisp typography: tabular digits prevent timeline/counter jitter. */
+#elapsed,
+#duration,
+.song-duration,
+.row-number,
+#fav-count,
+#queue-count,
+#result-count,
+.downloads-count,
+.track-tag,
+.quality-badge {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="midnight"],
+:root[data-theme="forest"],
+:root[data-theme="graphite"] {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---- 2. macOS / Native Desktop Cursors & Inactive Window Dimming ---------- */
+html.mac-window button,
+html.mac-window select,
+html.mac-window .song-row,
+html.mac-window .playlist-card,
+html.mac-window .catalog-card,
+html.mac-window .theme-choice,
+html.mac-window .switch-row,
+html.mac-window .settings-nav-btn,
+html.mac-window .playlist-target,
+html.mac-window .match-choice,
+html.mac-window .best-match,
+html.mac-window .cell,
+html.mac-window #lyrics p[data-line],
+html.native-app:not(.mobile-device) button,
+html.native-app:not(.mobile-device) .song-row,
+html.native-app:not(.mobile-device) .playlist-card,
+html.native-app:not(.mobile-device) .catalog-card {
+  cursor: default;
+}
+
+/* Genuine inline navigation links keep the pointer cursor on desktop. */
+html:not(.mobile-device) .meta-link,
+html.mac-window button.meta-link,
+html.native-app:not(.mobile-device) button.meta-link {
+  cursor: pointer;
+}
+
+html.native-app:not(.mobile-device) .song-row[draggable="true"] {
+  cursor: grab;
+}
+html.native-app:not(.mobile-device) .song-row.dragging {
+  cursor: grabbing;
+}
+
+/* macOS inactive window dimming: softens header & accents while unfocused. */
+html.window-inactive .app-header > :not(.brand),
+html.window-inactive .brand {
+  opacity: 0.62;
+  transition: opacity 180ms ease;
+}
+html.window-inactive nav button.active,
+html.window-inactive .nav-indicator::after {
+  opacity: 0.68;
+}
+
+/* Subtle tactile press feedback across interactive cards & controls. */
+.outline:active:not(:disabled),
+.primary:active:not(:disabled),
+.quiet:active:not(:disabled),
+.playlist-card:active,
+.catalog-card:active,
+.theme-choice:active,
+.segmented button:active,
+#playlist-filters button:active {
+  transform: scale(0.975);
+  transition-duration: 70ms;
+}
+
+/* Subtle native-style overlay scrollbars on desktop. */
+html:not(.mobile-device) .main-scroll::-webkit-scrollbar,
+html:not(.mobile-device) #lyrics::-webkit-scrollbar,
+html:not(.mobile-device) .settings-body::-webkit-scrollbar,
+html:not(.mobile-device) #downloads-list::-webkit-scrollbar,
+html:not(.mobile-device) #playlist-targets::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+html:not(.mobile-device) .main-scroll::-webkit-scrollbar-track,
+html:not(.mobile-device) #lyrics::-webkit-scrollbar-track,
+html:not(.mobile-device) .settings-body::-webkit-scrollbar-track,
+html:not(.mobile-device) #downloads-list::-webkit-scrollbar-track,
+html:not(.mobile-device) #playlist-targets::-webkit-scrollbar-track {
+  background: transparent;
+}
+html:not(.mobile-device) .main-scroll::-webkit-scrollbar-thumb,
+html:not(.mobile-device) #lyrics::-webkit-scrollbar-thumb,
+html:not(.mobile-device) .settings-body::-webkit-scrollbar-thumb,
+html:not(.mobile-device) #downloads-list::-webkit-scrollbar-thumb,
+html:not(.mobile-device) #playlist-targets::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+html:not(.mobile-device) .main-scroll::-webkit-scrollbar-thumb:hover,
+html:not(.mobile-device) #lyrics::-webkit-scrollbar-thumb:hover,
+html:not(.mobile-device) .settings-body::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---- 3. Native Select Popover (Desktop) & Action Sheet (iOS/Mobile) ------- */
+.native-select-popover {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, var(--line));
+  box-shadow:
+    0 14px 36px rgb(0 0 0 / 0.16),
+    0 2px 8px rgb(0 0 0 / 0.08),
+    inset 0 1px 0 var(--bevel-light);
+  transform-origin: top left;
+  animation: native-pop-in 130ms var(--e-enter) both;
+}
+
+@keyframes native-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.native-pop-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 10px 6px 7px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: left;
+  white-space: nowrap;
+}
+.native-pop-option:hover,
+.native-pop-option:focus-visible {
+  background: var(--accent);
+  color: var(--on-accent);
+  outline: none;
+}
+.native-pop-option.is-current {
+  font-weight: 600;
+}
+.native-opt-check {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.native-opt-check svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+
+/* iOS Action Sheet for <select> controls */
+.native-select-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 460px);
+  max-width: none;
+  padding: 10px 12px calc(12px + var(--mobile-bottom-safe, 0px));
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.native-select-sheet::backdrop {
+  background: rgb(0 0 0 / 0.42);
+}
+.native-sheet-group {
+  background: var(--surface);
+  border-radius: 16px;
+  overflow: hidden;
+  border: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.22);
+}
+.native-sheet-title {
+  padding: 13px 16px 10px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 0.5px solid var(--line);
+}
+.native-sheet-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--ink);
+  border-radius: 0;
+  border-bottom: 0.5px solid var(--line);
+}
+.native-sheet-option:last-child {
+  border-bottom: 0;
+}
+.native-sheet-option.is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+.native-sheet-option:active {
+  background: var(--hover);
+}
+.native-sheet-cancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 8px;
+  border-radius: 16px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--surface);
+  border: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+.native-sheet-cancel:active {
+  background: var(--hover);
+}
+
+/* ---- 4. Navigation Icons (Desktop compact + iOS Native Tab Bar) ----------- */
+nav button .nav-icon {
+  display: none;
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  html:not(.mobile-device) nav button .nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.72;
+  }
+  html:not(.mobile-device) nav button.active .nav-icon {
+    opacity: 1;
+    color: var(--accent);
+  }
+  html:not(.mobile-device) nav button .nav-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+/* iPhone / Mobile Native Tab Bar (SF-style icon + compact label + badge pill) */
+.mobile-device nav {
+  padding: 4px 6px 4px;
+  min-height: 54px;
+  gap: 2px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--bg));
+  border-top: 0.5px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: inset 0 0.5px 0 var(--bevel-light);
+}
+.mobile-device nav button {
+  position: relative;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 4px 2px 3px;
+  gap: 2px;
+  border-radius: 10px;
+  color: var(--muted);
+  transition:
+    color 140ms ease,
+    transform 120ms var(--e-enter);
+}
+.mobile-device nav button:active {
+  transform: scale(0.92);
+}
+.mobile-device nav button .nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 24px;
+  height: 22px;
+  transition: transform 180ms var(--e-enter);
+}
+.mobile-device nav button .nav-icon svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.9;
+}
+.mobile-device nav button .nav-label {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+.mobile-device nav button.active {
+  color: var(--accent);
+}
+.mobile-device nav button.active .nav-icon {
+  transform: scale(1.06);
+}
+.mobile-device nav button.active .nav-icon svg {
+  stroke-width: 2.25;
+}
+.mobile-device nav button.active .nav-label {
+  font-weight: 600;
+}
+.mobile-device .nav-indicator::after {
+  display: none;
+}
+.mobile-device nav button #fav-count,
+.mobile-device nav button #queue-count {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 7px);
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  background: color-mix(in srgb, var(--ink) 10%, var(--surface));
+  color: var(--muted);
+  opacity: 1;
+}
+.mobile-device nav button.active #fav-count,
+.mobile-device nav button.active #queue-count {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+
+/* Landscape compact phones: keep Tab Bar tight at <= 50px */
+@media (orientation: landscape) and (min-width: 500px) and (max-height: 500px) {
+  .mobile-device nav {
+    min-height: 48px;
+    padding: 2px 6px;
+  }
+  .mobile-device nav button {
+    flex-direction: row;
+    gap: 5px;
+    min-height: 44px;
+    padding: 0 6px;
+  }
+  .mobile-device nav button .nav-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .mobile-device nav button .nav-label {
+    font-size: 12px;
+  }
+  .mobile-device nav button #fav-count,
+  .mobile-device nav button #queue-count {
+    position: static;
+    height: auto;
+    line-height: 1.2;
+    padding: 1px 5px;
+  }
+}
+
+/* ---- 5. iOS Native Bottom Sheets: Grabber Pill & Drag Feel ---------------- */
+.mobile-device #account-dialog,
+.mobile-device #library-dialog,
+.mobile-device #theme-dialog,
+.mobile-device #sync-dialog,
+.mobile-device #sound-dialog,
+.mobile-device #downloads-dialog {
+  padding-top: 22px;
+  border-radius: 24px 24px 0 0;
+  border-top: 0.5px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow:
+    0 -12px 40px rgb(0 0 0 / 0.16),
+    inset 0 1px 0 var(--bevel-light);
+}
+
+.mobile-device #account-dialog::before,
+.mobile-device #library-dialog::before,
+.mobile-device #theme-dialog::before,
+.mobile-device #sync-dialog::before,
+.mobile-device #sound-dialog::before,
+.mobile-device #downloads-dialog::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 5px;
+  margin: -12px auto 12px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  flex-shrink: 0;
+}
+
+.mobile-device #lyrics-panel .lyrics-header::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 4.5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.mobile-device #lyrics-panel .lyrics-header {
+  position: relative;
+  padding-top: 10px;
+}
+
+.sheet-dragging {
+  transition: none !important;
+  will-change: transform;
+}
+.sheet-settling {
+  transition: transform 240ms var(--e-enter) !important;
+}
+
+/* Long-press tactile highlight on iOS song rows */
+.mobile-device .song-row.long-pressing {
+  background: var(--selected);
+  border-radius: 12px;
+}
+
+/* ---- 6. iOS Refined Chrome, Search Pill & Hairline Polish ----------------- */
+.mobile-device .app-header {
+  border-bottom: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  background: color-mix(in srgb, var(--bg) 96%, var(--surface));
+}
+.mobile-device #search-form {
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  border-color: transparent;
+}
+.mobile-device #search-form:focus-within {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.mobile-device .now-panel {
+  border-top: 0.5px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: 0 -4px 18px color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.mobile-device #quality {
+  text-align: center;
+  text-align-last: center;
+  border-radius: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  border: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  padding: 0 8px;
+}
+.mobile-device .cell:active {
+  background: var(--hover);
+}
+
+/* ---- 7. iPhone Expandable Full-Screen Now Playing Stage ------------------- */
+.mobile-stage-bar {
+  display: none;
+}
+
+.mobile-device body.mobile-stage-open .now-panel {
+  position: fixed;
+  z-index: var(--z-panel);
+  inset: var(--mobile-viewport-top, 0px) 0 auto 0;
+  height: calc(
+    var(--mobile-viewport-height, 100dvh) - 216px -
+      var(--mobile-bottom-safe, 0px)
+  );
+  padding: calc(env(safe-area-inset-top) + 6px) 24px 12px;
+  border-top: 0;
+  box-shadow: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, rgb(var(--ambient-1, 54 87 61)) 14%, var(--bg)) 0%,
+    var(--bg) 76%
+  );
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.mobile-device body.mobile-stage-open .mobile-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.mobile-device body.mobile-stage-open .mobile-stage-grabber {
+  width: 38px;
+  height: 5px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+
+.mobile-device body.mobile-stage-open #mobile-vinyl-toggle.active {
+  color: var(--accent);
+  background: var(--selected);
+}
+
+.mobile-device body.mobile-stage-open .now-card {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px 8px;
+  padding-top: 6px;
+}
+
+.mobile-device body.mobile-stage-open .now-cover {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: center;
+  align-self: center;
+  width: min(74vw, 300px, calc(100% - 8px));
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 18px;
+  box-shadow:
+    0 20px 50px rgb(0 0 0 / 0.26),
+    0 4px 12px rgb(0 0 0 / 0.12);
+  transform: scale(0.9);
+  transition:
+    transform 360ms var(--e-enter),
+    border-radius 320ms var(--e-enter),
+    box-shadow 360ms var(--e-enter);
+}
+
+.mobile-device body.mobile-stage-open[data-playback="playing"] .now-cover {
+  transform: scale(1);
+}
+
+/* Support spinning vinyl mode right on iPhone full-screen Now Playing stage! */
+.mobile-device body.mobile-stage-open.stage-vinyl .now-cover {
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at center,
+    #1c1d20 0%,
+    #101114 55%,
+    #1d1f24 68%,
+    #0c0d10 100%
+  );
+  box-shadow:
+    0 18px 44px rgb(0 0 0 / 0.34),
+    inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+.mobile-device body.mobile-stage-open.stage-vinyl .now-cover > img,
+.mobile-device body.mobile-stage-open.stage-vinyl .now-cover > .fallback-cover {
+  inset: 22%;
+  width: 56%;
+  height: 56%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.65);
+}
+.mobile-device body.mobile-stage-open.stage-vinyl .now-cover::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff, #a6adb6 60%, #5b626b);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
+  z-index: 3;
+}
+
+.mobile-device body.mobile-stage-open .now-heading {
+  grid-column: 1;
+  grid-row: 2;
+}
+.mobile-device body.mobile-stage-open .now-heading h3 {
+  font-size: 21px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.mobile-device body.mobile-stage-open .now-heading p {
+  font-size: 14px;
+}
+.mobile-device body.mobile-stage-open #download-current {
+  grid-column: 2;
+  grid-row: 2;
+}
+.mobile-device body.mobile-stage-open #now-fav {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.mobile-device body.mobile-stage-open .player {
+  position: fixed;
+  z-index: var(--z-panel);
+  inset: auto 0 0 0;
+  height: calc(216px + var(--mobile-bottom-safe, 0px));
+  padding: 6px 24px calc(22px + var(--mobile-bottom-safe, 0px));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg);
+}
+
+.mobile-device body.mobile-stage-open .transport {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mobile-device body.mobile-stage-open .timeline {
+  font-size: 12px;
+  padding: 0;
+}
+
+.mobile-device body.mobile-stage-open .transport-buttons {
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.mobile-device body.mobile-stage-open .play-toggle {
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+  border-radius: 50%;
+}
+.mobile-device body.mobile-stage-open .play-toggle svg {
+  width: 28px;
+  height: 28px;
+}
+
+.mobile-device body.mobile-stage-open .player-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-device body.mobile-stage-open #sound-button {
+  display: inline-flex;
+  background: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  border: 0.5px solid color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.mobile-device body.mobile-stage-open .player-options .volume,
+.mobile-device body.mobile-stage-open #mode-label {
+  display: none;
+}
+.mobile-device body.mobile-stage-open #quality {
+  width: auto;
+  min-width: 92px;
+  padding: 6px 14px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  text-align: center;
+}
+
+/* Keep full-screen lyrics sheet layered above expanded mobile stage. */
+.mobile-device body.lyrics-open #lyrics-panel {
+  z-index: calc(var(--z-panel) + 2);
+}
+
+/* Present toasts as a clean top HUD pill inside expanded iPhone stage. */
+.mobile-device body.mobile-stage-open #toast {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top) + 54px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .native-select-popover {
+    animation: none;
+  }
+  .outline:active,
+  .primary:active,
+  .quiet:active,
+  .playlist-card:active,
+  .catalog-card:active,
+  .theme-choice:active,
+  .mobile-device nav button:active {
+    transform: none;
+  }
+}

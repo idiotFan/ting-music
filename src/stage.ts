@@ -259,8 +259,12 @@ export function setupStage(options: {
   let rafId = 0;
   let lastFrame = 0;
 
+  const vinylVisible = () =>
+    vinylMode &&
+    (!mobileDevice || document.body.classList.contains("mobile-stage-open"));
+
   function syncCoverNode(node: HTMLElement) {
-    if (vinylMode && !reduced.matches) {
+    if (vinylVisible() && !reduced.matches) {
       node.style.rotate = `${vinylAngle.toFixed(2)}deg`;
     } else {
       node.style.removeProperty("rotate");
@@ -268,7 +272,7 @@ export function setupStage(options: {
   }
 
   function applyVinylRotation() {
-    const value = vinylMode ? `${vinylAngle.toFixed(2)}deg` : "";
+    const value = vinylVisible() ? `${vinylAngle.toFixed(2)}deg` : "";
     for (let i = 0; i < nowCover.children.length; i++) {
       const child = nowCover.children[i] as HTMLElement;
       if (value) child.style.rotate = value;
@@ -284,8 +288,8 @@ export function setupStage(options: {
   }
 
   function applyVinyl(animate = false) {
-    document.body.classList.toggle("stage-vinyl", vinylMode);
-    if (!vinylMode) clearVinylRotation();
+    document.body.classList.toggle("stage-vinyl", vinylVisible());
+    if (!vinylVisible()) clearVinylRotation();
     else applyVinylRotation();
     if (vinylButton) {
       vinylButton.setAttribute("aria-pressed", String(vinylMode));
@@ -299,7 +303,7 @@ export function setupStage(options: {
         from: 0.65,
         easing: MOTION.enter,
       });
-      if (vinylMode) {
+      if (vinylMode && !mobileDevice) {
         animateContent(arm, {
           axis: "x",
           direction: 1,
@@ -314,7 +318,7 @@ export function setupStage(options: {
   }
 
   function setVinyl(on: boolean) {
-    if (mobileDevice || on === vinylMode) return;
+    if (on === vinylMode) return;
     vinylMode = on;
     writeSetting("ting.stage.vinyl", on ? "1" : "0");
     applyVinyl(true);
@@ -484,7 +488,7 @@ export function setupStage(options: {
   function needsLoop() {
     if (document.hidden || reduced.matches) return false;
     const playing = isPlaying();
-    if (vinylMode && (playing || vinylVelocity > 0.05)) return true;
+    if (vinylVisible() && (playing || vinylVelocity > 0.05)) return true;
     if (playing && ambientActive()) return true;
     return false;
   }
@@ -495,8 +499,8 @@ export function setupStage(options: {
     lastFrame = now;
     const playing = isPlaying();
 
-    // 1) Vinyl platter inertia physics (only when Vinyl mode is active).
-    if (vinylMode) {
+    // 1) Vinyl platter inertia physics (only when Vinyl mode is visible).
+    if (vinylVisible()) {
       const target = playing ? MAX_VINYL_DPS : 0;
       if (vinylVelocity < target) {
         vinylVelocity = Math.min(target, vinylVelocity + VINYL_ACCEL * dt);
@@ -593,6 +597,8 @@ export function setupStage(options: {
     isTheater: () => theaterMode,
     setTheater,
     toggleTheater: () => setTheater(!theaterMode),
+    isVinyl: () => vinylMode,
     setVinyl,
+    syncMobileStage: () => applyVinyl(false),
   };
 }

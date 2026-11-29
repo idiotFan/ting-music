@@ -15,6 +15,8 @@ import type { PlayerCommand, PlayerState } from "./panel-state";
  * answers with its state.
  */
 const root = document.querySelector<HTMLElement>("#mini")!;
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener("dragstart", (e) => e.preventDefault());
 root.innerHTML = `<div class="mini-card" data-tauri-drag-region><span class="mini-cover" data-tauri-drag-region></span><div class="mini-text" data-tauri-drag-region><strong id="mini-title" data-tauri-drag-region>听 · Ting</strong><small id="mini-artist" data-tauri-drag-region>未在播放</small></div><div class="mini-buttons"><button data-cmd="previous" aria-label="上一首">${icon("SkipBack")}</button><button data-cmd="toggle" id="mini-toggle" aria-label="播放">${icon("Play")}</button><button data-cmd="next" aria-label="下一首">${icon("SkipForward")}</button><button data-close aria-label="关闭迷你播放器" class="mini-close">${icon("X")}</button></div><i class="mini-progress"><b id="mini-bar"></b></i></div>`;
 const send = (cmd: PlayerCommand) => void emitTo("main", "player-command", cmd);
 root.addEventListener("click", (e) => {

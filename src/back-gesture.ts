@@ -3,6 +3,7 @@
 // Android reaches the same button through MainActivity's back-key bridge.
 
 import { MOTION, animateOut } from "./motion";
+import { haptic } from "./native-feel";
 
 const EDGE_WIDTH = 24; // px from the left viewport edge that can start a swipe
 const ACTIVATION = 10; // px of horizontal travel before owning the touch
@@ -62,6 +63,7 @@ export function setupBackGesture(active: () => boolean, back: () => void) {
   // Past the threshold the finger's promise is kept: this page finishes its
   // exit to the right, and only then does the previous layer come in.
   function commitSwipe(dx: number) {
+    haptic("light");
     const el = sheet();
     phase = null;
     identifier = -1;

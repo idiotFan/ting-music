@@ -1,0 +1,356 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const SAMPLE_COVER =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#2c6e8a"/><circle cx="80" cy="80" r="42" fill="#e5a96b"/></svg>`,
+  );
+
+const phoneUA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile";
+
+function silentWav(seconds = 10) {
+  const rate = 8000;
+  const wav = Buffer.alloc(44 + rate * seconds * 2);
+  wav.write("RIFF");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+async function setupNativeFixture(
+  page: Page,
+  options: { mac?: boolean; songCount?: number } = {},
+) {
+  const { mac = false, songCount = 24 } = options;
+  await page.route("**/__native-audio.wav", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "audio/wav",
+      body: silentWav(10),
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }),
+  );
+  await page.addInitScript(
+    ({ cover, isMac, count }) => {
+      const w = window as any;
+      Object.defineProperty(window, "isTauri", { value: true });
+      if (isMac) {
+        Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+        Object.defineProperty(navigator, "maxTouchPoints", { value: 0 });
+      }
+      w.__native = {
+        appearances: [] as { dark: boolean; bg: string }[],
+        haptics: [] as string[],
+        songUrlCalls: 0,
+      };
+      const songs = Array.from({ length: count }, (_, i) => ({
+        id: i + 1,
+        source: "netease",
+        name: `质感测试曲目 ${i + 1}`,
+        artist: "声音玩具",
+        album: "原生专辑",
+        artists: [{ id: 10, name: "声音玩具" }],
+        albumId: 20,
+        cover,
+        duration: 204000,
+        fee: 0,
+      }));
+      w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+      w.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (cmd: string, args: any = {}) => {
+          if (cmd === "plugin:event|emit" || cmd === "plugin:event|listen")
+            return 1;
+          if (cmd === "set_native_appearance") {
+            w.__native.appearances.push({ dark: args.dark, bg: args.bg });
+            return null;
+          }
+          if (cmd === "native_haptic") {
+            w.__native.haptics.push(args.style);
+            return null;
+          }
+          if (cmd === "account_status") return null;
+          if (cmd === "search_songs") return { songs, total: songs.length };
+          if (cmd === "catalog_search")
+            return { artists: [], albums: [], playlists: [], total: 0 };
+          if (cmd === "song_lyric") return "[00:00.00]原生质感歌词测试";
+          if (cmd === "song_url") {
+            w.__native.songUrlCalls++;
+            return {
+              url: "/__native-audio.wav",
+              trial: false,
+              trialStart: 0,
+              bitrate: 999000,
+              level: "lossless",
+              requestedLevel: args.level || "best",
+              format: "flac",
+            };
+          }
+          if (cmd === "local_restore") return [];
+          if (cmd === "local_scan")
+            return { folders: [], download_folder: null, tracks: [] };
+          return null;
+        },
+      };
+    },
+    { cover: SAMPLE_COVER, isMac: mac, count: songCount },
+  );
+  await page.goto("/");
+  await expect(page.locator(".song-row")).toHaveCount(songCount);
+}
+
+test("macOS native feel: unselectable UI, editable whitelist, native cursors, contextmenu guard, window dimming, custom popover, and appearance sync", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setupNativeFixture(page, { mac: true, songCount: 12 });
+
+  // 1. UI chrome is unselectable while inputs remain text-selectable; macOS buttons use arrow cursor.
+  const cssCheck = await page.evaluate(() => ({
+    bodySelect: getComputedStyle(document.body).userSelect,
+    titleSelect: getComputedStyle(document.querySelector("#section-title")!)
+      .userSelect,
+    inputSelect: getComputedStyle(document.querySelector("#search")!)
+      .userSelect,
+    btnCursor: getComputedStyle(document.querySelector("#play-all")!).cursor,
+    rowCursor: getComputedStyle(document.querySelector(".song-row")!).cursor,
+    linkCursor: getComputedStyle(document.querySelector(".meta-link")!).cursor,
+    tabularNums: getComputedStyle(document.querySelector("#elapsed")!)
+      .fontVariantNumeric,
+  }));
+  expect(cssCheck.bodySelect).toBe("none");
+  expect(cssCheck.titleSelect).toBe("none");
+  expect(cssCheck.inputSelect).toBe("text");
+  expect(cssCheck.btnCursor).toBe("default");
+  expect(cssCheck.rowCursor).toBe("default");
+  expect(cssCheck.linkCursor).toBe("pointer");
+  expect(cssCheck.tabularNums).toContain("tabular-nums");
+
+  // 2. Contextmenu & dragstart are suppressed on chrome/images, allowed inside inputs.
+  const guards = await page.evaluate(() => {
+    const headerMenu = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    document.querySelector(".app-header")!.dispatchEvent(headerMenu);
+    const inputMenu = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+    });
+    document.querySelector("#search")!.dispatchEvent(inputMenu);
+    const imgDrag = new Event("dragstart", { bubbles: true, cancelable: true });
+    document.querySelector(".song-row img")!.dispatchEvent(imgDrag);
+    return {
+      headerBlocked: headerMenu.defaultPrevented,
+      inputAllowed: !inputMenu.defaultPrevented,
+      imgDragBlocked: imgDrag.defaultPrevented,
+    };
+  });
+  expect(guards).toEqual({
+    headerBlocked: true,
+    inputAllowed: true,
+    imgDragBlocked: true,
+  });
+
+  // 3. Window blur/focus toggles inactive dimming class.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(page.locator("html")).toHaveClass(/window-inactive/);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator("html")).not.toHaveClass(/window-inactive/);
+
+  // 4. Theme change syncs native appearance and <meta name="theme-color">.
+  await page.locator("#theme-button").click();
+  await page.locator('[data-theme-choice="graphite"]').click();
+  await page.locator("#theme-close").click();
+  const themeSync = await page.evaluate(() => ({
+    metaColor:
+      document
+        .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+        ?.getAttribute("content") || "",
+    lastAppearance: (window as any).__native.appearances.at(-1),
+  }));
+  expect(themeSync.metaColor).toBe("#191a1d");
+  expect(themeSync.lastAppearance).toEqual({ dark: true, bg: "#191a1d" });
+
+  // 5. Clicking #quality opens custom native popover menu and updates selection.
+  await page.locator("#quality").click();
+  const popover = page.locator("#native-select-popover");
+  await expect(popover).toBeVisible();
+  await popover.locator('[data-opt-value="lossless"]').click();
+  await expect(popover).toBeHidden();
+  await expect(page.locator("#quality")).toHaveValue("lossless");
+
+  // 6. Right-clicking .now-panel when a song is playing opens the current song menu.
+  await page.locator(".song-row").first().dblclick();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-playback",
+    "playing",
+  );
+  await page.locator("#now-cover").click({ button: "right" });
+  await expect(page.locator("#library-dialog")).toBeVisible();
+  await page.locator("#library-close").click();
+});
+
+test("iPhone native feel: icon Tab Bar, haptics, long-press song sheet, swipe-down dismiss, custom action sheet, tap-header scroll-top, and expandable full-screen Now Playing stage", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent: phoneUA,
+  });
+  const page = await context.newPage();
+  await setupNativeFixture(page, { songCount: 24 });
+
+  // 1. iOS Tab Bar renders crisp SVG icons + labels and stays within 393px width.
+  await expect(page.locator("nav button .nav-icon svg")).toHaveCount(5);
+  await expect(page.locator("nav button .nav-label")).toHaveCount(5);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(393);
+
+  // Tapping a Tab fires selection haptic.
+  await page.locator('[data-view="favorites"]').tap();
+  await page.locator('[data-view="discover"]').tap();
+  const hapticsAfterNav = await page.evaluate(
+    () => (window as any).__native.haptics,
+  );
+  expect(hapticsAfterNav).toContain("selection");
+
+  // 2. Tap #quality opens iOS Action Sheet with Cancel button and updates quality.
+  await page.locator("#quality").tap();
+  const selectSheet = page.locator("#native-select-sheet");
+  await expect(selectSheet).toBeVisible();
+  await expect(selectSheet.locator(".native-sheet-cancel")).toBeVisible();
+  await page.waitForTimeout(340);
+  await page.screenshot({ path: "work/ios-action-sheet.png" });
+  await selectSheet.locator('[data-opt-value="exhigh"]').tap();
+  await expect(selectSheet).toBeHidden();
+  await expect(page.locator("#quality")).toHaveValue("exhigh");
+
+  // 3. Long-press on a song row opens its Action Sheet with medium haptic without starting playback.
+  await page.evaluate(() => {
+    const row = document.querySelector<HTMLElement>(".song-row")!;
+    const rect = row.getBoundingClientRect();
+    const touch = new Touch({
+      identifier: 1,
+      target: row,
+      clientX: rect.left + 40,
+      clientY: rect.top + 20,
+    });
+    row.dispatchEvent(
+      new TouchEvent("touchstart", {
+        touches: [touch],
+        targetTouches: [touch],
+        changedTouches: [touch],
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.waitForTimeout(480);
+  await page.evaluate(() => {
+    const row = document.querySelector<HTMLElement>(".song-row")!;
+    const touch = new Touch({
+      identifier: 1,
+      target: row,
+      clientX: 40,
+      clientY: 20,
+    });
+    row.dispatchEvent(
+      new TouchEvent("touchend", {
+        touches: [],
+        changedTouches: [touch],
+        bubbles: true,
+      }),
+    );
+  });
+  await expect(page.locator("#library-dialog")).toBeVisible();
+  const afterLongPress = await page.evaluate(() => (window as any).__native);
+  expect(afterLongPress.haptics).toContain("medium");
+  expect(afterLongPress.songUrlCalls).toBe(0);
+
+  // 4. Interactive swipe-down dismisses the mobile bottom sheet cleanly.
+  await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>("#library-dialog")!;
+    const rect = dialog.getBoundingClientRect();
+    const send = (type: string, y: number, active: boolean) => {
+      const t = new Touch({
+        identifier: 2,
+        target: dialog,
+        clientX: rect.left + 120,
+        clientY: y,
+      });
+      dialog.dispatchEvent(
+        new TouchEvent(type, {
+          touches: active ? [t] : [],
+          targetTouches: active ? [t] : [],
+          changedTouches: [t],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+    send("touchstart", rect.top + 20, true);
+    send("touchmove", rect.top + 60, true);
+    send("touchmove", rect.top + 165, true);
+    send("touchend", rect.top + 165, false);
+  });
+  await expect(page.locator("#library-dialog")).toBeHidden();
+
+  // 5. Scroll list down, then tap empty .app-header area -> scrolls back to top.
+  await page.locator(".main-scroll").evaluate((el) => {
+    el.scrollTop = 400;
+  });
+  await page.locator(".app-header").tap({ position: { x: 185, y: 24 } });
+  await expect
+    .poll(() => page.locator(".main-scroll").evaluate((el) => el.scrollTop))
+    .toBeLessThan(10);
+
+  // 6. Start playback, tap .now-cover to expand Apple Music-style full-screen stage,
+  // toggle vinyl on phone, open lyrics above stage, and collapse back cleanly.
+  await page.locator(".song-title").first().tap();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-playback",
+    "playing",
+  );
+  await page.locator("#now-cover").tap();
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+  await expect(page.locator("#mobile-stage-close")).toBeVisible();
+  const expandedCover = (await page.locator("#now-cover").boundingBox())!;
+  expect(expandedCover.width).toBeGreaterThan(200);
+  await page.waitForTimeout(360);
+  await page.screenshot({ path: "work/ios-stage-expanded.png" });
+
+  // Toggle spinning vinyl right inside expanded iPhone stage.
+  await page.locator("#mobile-vinyl-toggle").tap();
+  await expect(page.locator("body")).toHaveClass(/stage-vinyl/);
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: "work/ios-stage-vinyl.png" });
+  const mobileVinylDeg = await page.locator("#now-cover img").evaluate((el) => {
+    return parseFloat((el as HTMLElement).style.rotate || "0");
+  });
+  expect(mobileVinylDeg).toBeGreaterThan(0.5);
+
+  // Collapse returns to clean unrotated compact bottom bar.
+  await page.locator("#mobile-stage-close").tap();
+  await expect(page.locator("body")).not.toHaveClass(/mobile-stage-open/);
+  await expect(page.locator("body")).not.toHaveClass(/stage-vinyl/);
+  const collapsedRotate = await page
+    .locator("#now-cover img")
+    .evaluate((el) => (el as HTMLElement).style.rotate);
+  expect(collapsedRotate).toBe("");
+
+  await context.close();
+});
