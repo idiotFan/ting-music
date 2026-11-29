@@ -99,7 +99,8 @@ export function setupNativeSelects(): void {
       .join("");
 
     // Mount inside any open modal <dialog> so top-layer stacking keeps it visible.
-    const host = select.closest<HTMLElement>("dialog[open]") ?? document.body;
+    const hostDialog = select.closest<HTMLDialogElement>("dialog[open]");
+    const host: HTMLElement = hostDialog ?? document.body;
     host.append(menu);
     popover = menu;
 
@@ -163,17 +164,19 @@ export function setupNativeSelects(): void {
         items[items.length - 1].focus();
       }
     };
-    const onResize = () => dismissPopover();
+    const onDismiss = () => dismissPopover();
 
     window.addEventListener("pointerdown", onOutside, true);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onResize, true);
+    window.addEventListener("resize", onDismiss);
+    window.addEventListener("scroll", onDismiss, true);
+    hostDialog?.addEventListener("close", onDismiss);
     cleanupListeners = () => {
       window.removeEventListener("pointerdown", onOutside, true);
       window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onResize, true);
+      window.removeEventListener("resize", onDismiss);
+      window.removeEventListener("scroll", onDismiss, true);
+      hostDialog?.removeEventListener("close", onDismiss);
     };
 
     const currentBtn =
@@ -195,6 +198,50 @@ export function setupNativeSelects(): void {
   });
 
   if (mobileDevice) {
+    // On iOS WKWebView, tapping a <select> can open the system wheel picker at
+    // touchend unless preventDefault() cancels the touch gesture before focus.
+    let touchSelect: HTMLSelectElement | null = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    document.addEventListener(
+      "touchstart",
+      (e) => {
+        touchSelect = null;
+        if (e.touches.length !== 1) return;
+        const target = e.target;
+        if (!(target instanceof HTMLSelectElement) || target.disabled) return;
+        if (target.dataset.nativeSelect === "off") return;
+        touchSelect = target;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      },
+      { passive: true },
+    );
+    document.addEventListener(
+      "touchend",
+      (e) => {
+        const select = touchSelect;
+        touchSelect = null;
+        if (!select || !e.changedTouches.length) return;
+        const t = e.changedTouches[0];
+        if (
+          Math.abs(t.clientX - touchStartX) > 10 ||
+          Math.abs(t.clientY - touchStartY) > 10
+        )
+          return;
+        e.preventDefault();
+        select.blur();
+        openMobileSheet(select);
+      },
+      { passive: false },
+    );
+    document.addEventListener(
+      "touchcancel",
+      () => {
+        touchSelect = null;
+      },
+      { passive: true },
+    );
     document.addEventListener("click", (e) => {
       const target = e.target;
       if (!(target instanceof HTMLSelectElement) || target.disabled) return;

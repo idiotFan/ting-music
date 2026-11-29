@@ -517,14 +517,16 @@ nav button .nav-icon {
   display: none;
 }
 
+.mobile-device body.mobile-stage-open {
+  --stage-footer-h: 216px;
+}
+
 .mobile-device body.mobile-stage-open .now-panel {
   position: fixed;
   z-index: var(--z-panel);
-  inset: var(--mobile-viewport-top, 0px) 0 auto 0;
-  height: calc(
-    var(--mobile-viewport-height, 100dvh) - 216px -
-      var(--mobile-bottom-safe, 0px)
-  );
+  /* 1px bottom overlap tucked under .player prevents 3x Retina subpixel seams. */
+  inset: var(--mobile-viewport-top, 0px) 0
+    calc(var(--stage-footer-h) + var(--mobile-bottom-safe, 0px) - 1px) 0;
   padding: calc(env(safe-area-inset-top) + 6px) 24px 12px;
   border-top: 0;
   box-shadow: none;
@@ -567,8 +569,8 @@ nav button .nav-icon {
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-rows: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 18px 8px;
-  padding-top: 6px;
+  gap: 16px 8px;
+  padding-top: 4px;
 }
 
 .mobile-device body.mobile-stage-open .now-cover {
@@ -576,7 +578,12 @@ nav button .nav-icon {
   grid-row: 1;
   justify-self: center;
   align-self: center;
-  width: min(74vw, 300px, calc(100% - 8px));
+  width: min(
+    74vw,
+    300px,
+    calc(100% - 8px),
+    max(144px, calc(var(--mobile-viewport-height, 100dvh) - 388px))
+  );
   height: auto;
   aspect-ratio: 1;
   border-radius: 18px;
@@ -653,9 +660,9 @@ nav button .nav-icon {
 
 .mobile-device body.mobile-stage-open .player {
   position: fixed;
-  z-index: var(--z-panel);
+  z-index: calc(var(--z-panel) + 1);
   inset: auto 0 0 0;
-  height: calc(216px + var(--mobile-bottom-safe, 0px));
+  height: calc(var(--stage-footer-h) + var(--mobile-bottom-safe, 0px));
   padding: 6px 24px calc(22px + var(--mobile-bottom-safe, 0px));
   display: flex;
   flex-direction: column;
@@ -717,12 +724,61 @@ nav button .nav-icon {
   text-align: center;
 }
 
+/* Compact phone screens (e.g. iPhone SE 320x568): keep stage airy without overflow. */
+@media (max-height: 660px) {
+  .mobile-device body.mobile-stage-open {
+    --stage-footer-h: 186px;
+  }
+  .mobile-device body.mobile-stage-open .now-panel {
+    padding: calc(env(safe-area-inset-top) + 4px) 18px 8px;
+  }
+  .mobile-device body.mobile-stage-open .now-card {
+    gap: 10px 6px;
+    padding-top: 0;
+  }
+  .mobile-device body.mobile-stage-open .now-cover {
+    width: min(
+      64vw,
+      210px,
+      max(132px, calc(var(--mobile-viewport-height, 100dvh) - 340px))
+    );
+    border-radius: 14px;
+  }
+  .mobile-device body.mobile-stage-open .now-heading h3 {
+    font-size: 18px;
+  }
+  .mobile-device body.mobile-stage-open .now-heading p {
+    font-size: 13px;
+  }
+  .mobile-device body.mobile-stage-open .player {
+    padding: 4px 18px calc(14px + var(--mobile-bottom-safe, 0px));
+    gap: 8px;
+  }
+  .mobile-device body.mobile-stage-open .transport {
+    gap: 10px;
+  }
+  .mobile-device body.mobile-stage-open .play-toggle {
+    width: 54px;
+    height: 54px;
+    min-width: 54px;
+    min-height: 54px;
+  }
+  .mobile-device body.mobile-stage-open .play-toggle svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+
 /* Keep full-screen lyrics sheet layered above expanded mobile stage. */
 .mobile-device body.lyrics-open #lyrics-panel {
   z-index: calc(var(--z-panel) + 2);
 }
 
-/* Present toasts as a clean top HUD pill inside expanded iPhone stage. */
+/* Present toasts as a clean top HUD pill above expanded stage and lyrics. */
+.mobile-device body.mobile-stage-open #toast,
+.mobile-device body.lyrics-open #toast {
+  z-index: var(--z-toast);
+}
 .mobile-device body.mobile-stage-open #toast {
   bottom: auto;
   top: calc(env(safe-area-inset-top) + 54px);

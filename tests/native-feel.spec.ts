@@ -354,3 +354,283 @@ test("iPhone native feel: icon Tab Bar, haptics, long-press song sheet, swipe-do
 
   await context.close();
 });
+
+test("iPhone dark mode, iOS touchend select guard, stage stacking/gestures/races, rotation, SE 320x568 fit, and iPad guard", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    userAgent: phoneUA,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  await setupNativeFixture(page);
+  await page.goto("/");
+  await expect(page.locator(".song-row").first()).toBeVisible();
+
+  // 1. Switch to dark theme (midnight) and verify native dark appearance + theme-color sync.
+  await page.locator("#settings-button").tap();
+  await page.locator("#settings-dialog [data-open-theme]").tap();
+  await page.locator('#theme-dialog [data-theme-choice="midnight"]').tap();
+  await page.locator("#theme-close").tap();
+  await expect(page.locator("#theme-dialog")).toBeHidden();
+  await expect(
+    page.locator("#settings-dialog [data-settings-close]"),
+  ).toBeVisible();
+  await page.locator("#settings-dialog [data-settings-close]").tap();
+  await expect(page.locator("#settings-dialog")).toBeHidden();
+
+  const darkMeta = await page.evaluate(() => ({
+    theme: document.documentElement.dataset.theme,
+    colorScheme: document.documentElement.style.colorScheme,
+    themeColor:
+      document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+        ?.content ?? "",
+    lastAppearance: (window as any).__native.appearances.at(-1),
+  }));
+  expect(darkMeta.theme).toBe("midnight");
+  expect(darkMeta.colorScheme).toBe("dark");
+  expect(darkMeta.themeColor).toBe("#111923");
+  expect(darkMeta.lastAppearance).toEqual({ dark: true, bg: "#111923" });
+  await page.screenshot({ path: "work/ios-dark-home.png" });
+
+  // 2. Expand full-screen Now Playing stage in dark mode and verify zero seam gap.
+  await page.locator(".song-title").first().tap();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-playback",
+    "playing",
+  );
+  await page.locator("#now-cover").tap();
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+  await page.waitForTimeout(360);
+  const seam = await page.evaluate(() => {
+    const np = document.querySelector(".now-panel")!.getBoundingClientRect();
+    const pl = document.querySelector(".player")!.getBoundingClientRect();
+    return { nowBottom: np.bottom, playerTop: pl.top };
+  });
+  expect(seam.playerTop).toBeLessThanOrEqual(seam.nowBottom + 1);
+  await page.screenshot({ path: "work/ios-dark-stage.png" });
+
+  // 3. Real iOS touchstart/touchend on #quality inside expanded stage cancels native wheel picker
+  // and opens our custom dark Action Sheet on top of the stage.
+  const touchPrevented = await page.evaluate(() => {
+    const sel = document.querySelector<HTMLSelectElement>("#quality")!;
+    const rect = sel.getBoundingClientRect();
+    const touch = new Touch({
+      identifier: 11,
+      target: sel,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+    });
+    sel.dispatchEvent(
+      new TouchEvent("touchstart", {
+        touches: [touch],
+        targetTouches: [touch],
+        changedTouches: [touch],
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const endEvt = new TouchEvent("touchend", {
+      touches: [],
+      targetTouches: [],
+      changedTouches: [touch],
+      bubbles: true,
+      cancelable: true,
+    });
+    sel.dispatchEvent(endEvt);
+    return endEvt.defaultPrevented;
+  });
+  expect(touchPrevented).toBe(true);
+  await expect(page.locator("#native-select-sheet")).toBeVisible();
+  await page.waitForTimeout(340);
+  await page.screenshot({ path: "work/ios-dark-action-sheet.png" });
+  await page.locator('#native-select-sheet [data-opt-value="lossless"]').tap();
+  await expect(page.locator("#native-select-sheet")).toBeHidden();
+  await expect(page.locator("#quality")).toHaveValue("lossless");
+
+  // 4. Open Sound/EQ sheet above expanded stage and dismiss by tapping backdrop.
+  await page.locator("#sound-button").tap();
+  await expect(page.locator("#sound-dialog")).toBeVisible();
+  await page.waitForTimeout(320);
+  await page.mouse.click(196, 40);
+  await expect(page.locator("#sound-dialog")).toBeHidden();
+
+  // 5. Open full-screen lyrics above expanded stage and swipe-down dismiss cleanly.
+  await page.locator("#lyrics-toggle").tap();
+  await expect(page.locator("#lyrics-panel")).toBeVisible();
+  await page.waitForTimeout(260);
+  await page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>(
+      "#lyrics-panel .lyrics-header",
+    )!;
+    const rect = header.getBoundingClientRect();
+    const send = (type: string, y: number, active: boolean) => {
+      const t = new Touch({
+        identifier: 12,
+        target: header,
+        clientX: rect.left + 120,
+        clientY: y,
+      });
+      header.dispatchEvent(
+        new TouchEvent(type, {
+          touches: active ? [t] : [],
+          targetTouches: active ? [t] : [],
+          changedTouches: [t],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+    send("touchstart", rect.top + 16, true);
+    send("touchmove", rect.top + 60, true);
+    send("touchmove", rect.top + 170, true);
+    send("touchend", rect.top + 170, false);
+  });
+  await expect(page.locator("#lyrics-panel")).toBeHidden();
+  const leftoverLyricsTransform = await page
+    .locator("#lyrics-panel")
+    .evaluate((el) => (el as HTMLElement).style.transform);
+  expect(leftoverLyricsTransform).toBe("");
+
+  // 6. Dragging on #seek must never trigger stage swipe-down collapse.
+  await page.evaluate(() => {
+    const seek = document.querySelector<HTMLElement>("#seek")!;
+    const rect = seek.getBoundingClientRect();
+    const send = (type: string, x: number, y: number, active: boolean) => {
+      const t = new Touch({
+        identifier: 13,
+        target: seek,
+        clientX: x,
+        clientY: y,
+      });
+      seek.dispatchEvent(
+        new TouchEvent(type, {
+          touches: active ? [t] : [],
+          targetTouches: active ? [t] : [],
+          changedTouches: [t],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+    send("touchstart", rect.left + 30, rect.top + 6, true);
+    send("touchmove", rect.left + 80, rect.top + 160, true);
+    send("touchend", rect.left + 80, rect.top + 160, false);
+  });
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+
+  // 7. Rapid close -> immediate reopen must not let stale exit animation drop mobile-stage-open.
+  await page.locator("#mobile-stage-close").tap();
+  await page.waitForTimeout(35);
+  await page.locator("#now-cover").tap();
+  await page.waitForTimeout(340);
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+
+  // 8. Interactive swipe-down on expanded stage collapses cleanly with no stuck transform.
+  await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>(".now-panel")!;
+    const rect = panel.getBoundingClientRect();
+    const send = (type: string, y: number, active: boolean) => {
+      const t = new Touch({
+        identifier: 14,
+        target: panel,
+        clientX: rect.left + 160,
+        clientY: y,
+      });
+      panel.dispatchEvent(
+        new TouchEvent(type, {
+          touches: active ? [t] : [],
+          targetTouches: active ? [t] : [],
+          changedTouches: [t],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+    send("touchstart", rect.top + 90, true);
+    send("touchmove", rect.top + 140, true);
+    send("touchmove", rect.top + 260, true);
+    send("touchend", rect.top + 260, false);
+  });
+  await expect(page.locator("body")).not.toHaveClass(/mobile-stage-open/);
+
+  // 9. Rotating to landscape while expanded collapses immediately.
+  await page.locator("#now-cover").tap();
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+  await page.setViewportSize({ width: 852, height: 393 });
+  await expect(page.locator("body")).not.toHaveClass(/mobile-stage-open/);
+
+  // 10. iPhone SE (320x568) expanded stage fits strictly in viewport with zero overlap.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator("#now-cover").tap();
+  await expect(page.locator("body")).toHaveClass(/mobile-stage-open/);
+  await page.waitForTimeout(360);
+  const seGeometry = await page.evaluate(() => {
+    const bar = document
+      .querySelector(".mobile-stage-bar")!
+      .getBoundingClientRect();
+    const cover = document.querySelector("#now-cover")!.getBoundingClientRect();
+    const heading = document
+      .querySelector(".now-heading")!
+      .getBoundingClientRect();
+    const quality = document.querySelector("#quality")!.getBoundingClientRect();
+    return {
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      barBottom: bar.bottom,
+      coverTop: cover.top,
+      coverBottom: cover.bottom,
+      headingTop: heading.top,
+      qualityBottom: quality.bottom,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  expect(seGeometry.overflowX).toBe(false);
+  expect(seGeometry.coverTop).toBeGreaterThanOrEqual(seGeometry.barBottom - 2);
+  expect(seGeometry.coverBottom).toBeLessThanOrEqual(seGeometry.headingTop + 2);
+  expect(seGeometry.qualityBottom).toBeLessThanOrEqual(
+    seGeometry.viewportHeight + 1,
+  );
+  await page.screenshot({ path: "work/ios-se-stage.png" });
+
+  // 11. iPad portrait (820x1180) keeps tablet layout and never opens phone stage sheet.
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(page.locator("body")).not.toHaveClass(/mobile-stage-open/);
+  await page.locator("#now-cover").tap();
+  await expect(page.locator("body")).not.toHaveClass(/mobile-stage-open/);
+
+  await context.close();
+});
+
+test("desktop modal <select> Popover mounts in top-layer dialog, updates value, and cleans up on dialog close", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setupNativeFixture(page, { mac: true });
+  await page.goto("/");
+  await expect(page.locator(".song-row").first()).toBeVisible();
+
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-dialog")).toBeVisible();
+  const select = page.locator("#settings-quality");
+  await expect(select).toBeVisible();
+
+  // Open custom popover inside modal #settings-dialog and select lossless.
+  await select.click();
+  const popover = page.locator("#native-select-popover");
+  await expect(popover).toBeVisible();
+  const popBox = (await popover.boundingBox())!;
+  expect(popBox.y).toBeGreaterThanOrEqual(0);
+  expect(popBox.y + popBox.height).toBeLessThanOrEqual(800);
+  await popover.locator('[data-opt-value="lossless"]').click();
+  await expect(popover).toBeHidden();
+  await expect(select).toHaveValue("lossless");
+
+  // Reopen popover, then close #settings-dialog directly -> popover must not leak.
+  await select.click();
+  await expect(popover).toBeVisible();
+  await page.locator("#settings-dialog [data-settings-close]").click();
+  await expect(page.locator("#settings-dialog")).toBeHidden();
+  await expect(page.locator("#native-select-popover")).toHaveCount(0);
+});

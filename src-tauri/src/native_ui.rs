@@ -40,14 +40,26 @@ pub fn set_native_appearance(
                 unsafe extern "C" {
                     fn ting_set_native_appearance(
                         webview: *mut std::ffi::c_void,
+                        controller: *mut std::ffi::c_void,
                         dark: std::os::raw::c_int,
                         r: u8,
                         g: u8,
                         b: u8,
                     );
                 }
+                #[cfg(target_os = "ios")]
+                let controller = webview.view_controller();
+                #[cfg(target_os = "macos")]
+                let controller = std::ptr::null_mut();
                 unsafe {
-                    ting_set_native_appearance(webview.inner(), i32::from(dark), r, g, b);
+                    ting_set_native_appearance(
+                        webview.inner(),
+                        controller,
+                        i32::from(dark),
+                        r,
+                        g,
+                        b,
+                    );
                 }
             })
             .map_err(|_| "无法同步原生外观".to_string())?;

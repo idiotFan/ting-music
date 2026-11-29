@@ -1,3 +1,17 @@
+## 1.1.5 原生质感三轮深度复验与 iOS 细节加固 · 2026-11-29
+
+公开版本 1.1.5，Apple 构建号 1010501，Android versionCode 1001005。
+
+- **三轮复验查出的 6 项真实边界修复**：
+  1. **iOS `<select>` 防系统滚轮双重弹窗**：`src/native-select.ts` 新增移动端 `touchstart` + `touchend`（移动 < 10px 时 `preventDefault()` + `blur()`）拦截，防止真机 iOS WKWebView 在 `touchend` 先弹出系统滚轮再叠开自定义 Action Sheet；桌面端在宿主 `<dialog>` 关闭时自动清理 Popover 防止残留。
+  2. **iOS 冷启动外观与状态栏同步加固**：`src-tauri/src/native_ui.rs` 与 `src-tauri/native/page_scale.m` 在 iOS 侧直接传入 `webview.view_controller()`，并在冷启动尚未挂载 `window` 时增加活跃 `UIWindowScene` 查找与 150ms 弱引用重试（macOS 同步补充主队列兜底）。
+  3. **iPhone SE（320×568）全屏播放页防溢出与高分屏消缝**：`src/native-feel.css` 对全屏播放页封面增加视口高度约束与 `max-height: 660px` 紧凑断点，`.now-panel` 与 `.player` 间加 1px 重叠防止 3x Retina 子像素白缝，并将手机端全屏播放页 / 歌词层下的 `#toast` 抬升至 `var(--z-toast)` 防遮挡。
+  4. **全屏播放页开关竞态与横屏 / iPad / 键盘边界**：`src/mobile-stage.ts` 引入单调 `stageToken` 并在新切换时取消在途 Web Animation，消除快速关闭后立刻重开的旧回调误关；旋转横屏或键盘弹起时立即无动画收起；将全屏播放页严格限定为竖屏手机（`< 700px` 且键盘未打开），避免干扰 iPad 平板布局。
+  5. **全屏歌词下拉释放无缝衔接**：`src/native-feel.ts` 下拉提交关闭歌词时保留当前拖曳 `transform` 交由 `lyrics.ts` 读取起帧并自动清理，消除松手瞬间跳回顶部的闪跳。
+  6. **对抗性回归覆盖**：`tests/native-feel.spec.ts` 扩充至 4 组用例，覆盖 iPhone 暗色模式（午夜蓝）、iOS `touchend` 拦截、全屏舞台叠动作表/音效/歌词下拉手势、进度条防误触、快速开关竞态、横屏旋转立即收起、iPhone SE 320×568 几何零重叠、iPad 防误触及桌面设置弹窗内 `<select>` 顶层 Popover 清理，并人工目视核验暗色与 SE 截图。
+- **三轮完整验证**：本地通过 `npm run format:check`、`npm run build`、`npm test`（37 项）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked`（75 项通过 / 0 失败 / 10 项忽略）、`scripts/infrastructure-test.py`（5 项）、`scripts/check-release.mjs`、`gitleaks` 全历史扫描、`tests/native-feel.spec.ts --repeat-each=3`（连续 3 轮 12/12 零波动）及全量 209 项 Playwright 回归（Linux 仅已知 macOS 交通灯留白 1 项失败，其余 207 项通过 / 1 项跳过）；全量 macOS Playwright（含交通灯）与 7 平台编译打包由 GitHub Actions CI 完成。
+- **未实机**：iPhone 真机 Taptic Engine 震感、状态栏/键盘深浅切换、WKWebView 滚轮阻断、Xcode 真机签名安装及 macOS 真机菜单栏与 Force Touch 反馈仍需在物理 Apple 设备验收。
+
 ## 1.1.4 原生质感升级（iOS & macOS）· 2026-11-29
 
 公开版本 1.1.4，Apple 构建号 1010401，Android versionCode 1001004。

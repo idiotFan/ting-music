@@ -437,7 +437,8 @@ function setupLyricsSwipeDismiss(closeLyrics: () => void): void {
     const velocity = lastDy / elapsed;
     if (commit && (lastDy > 96 || velocity > 0.55)) {
       haptic("light");
-      panel.style.removeProperty("transform");
+      // Keep dragged transform intact so setOpen(false) animates seamlessly from
+      // the finger release point and clears inline styles in its own cleanup.
       closeLyrics();
     } else {
       panel.classList.add("sheet-settling");

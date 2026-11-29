@@ -52,9 +52,20 @@ export function setupMobileStage(opts: MobileStageOptions) {
   let startY = 0;
   let startTime = 0;
   let lastDy = 0;
+  let stageToken = 0;
+  let activeAnims: Animation[] = [];
 
+  // Scope full-screen expandable sheet strictly to portrait phones (tablets >=700px
+  // already display the dedicated side-by-side playback stage).
   const isPortraitPhone = () =>
-    window.innerWidth <= 840 && window.innerHeight >= 520;
+    window.innerWidth < 700 &&
+    window.innerHeight >= 500 &&
+    !document.documentElement.classList.contains("keyboard-open");
+
+  function cancelActiveAnims() {
+    for (const anim of activeAnims) anim.cancel();
+    activeAnims = [];
+  }
 
   function syncVinylButton() {
     const active = opts.isVinyl();
@@ -70,35 +81,47 @@ export function setupMobileStage(opts: MobileStageOptions) {
 
   function openStage() {
     if (open || !isPortraitPhone() || !opts.hasSong()) return;
+    const token = ++stageToken;
+    cancelActiveAnims();
+    setStageTransform(0);
     open = true;
     syncVinylButton();
     document.body.classList.add("mobile-stage-open");
     haptic("light");
     if (!reduced.matches) {
-      for (const el of [nowPanel, player]) {
+      activeAnims = [nowPanel, player].map((el) =>
         el.animate(
           [
             { transform: "translate3d(0, 100%, 0)" },
             { transform: "translate3d(0, 0, 0)" },
           ],
           { duration: MOTION.t4, easing: MOTION.move },
-        );
-      }
+        ),
+      );
+      Promise.all(activeAnims.map((a) => a.finished.catch(() => {}))).then(
+        () => {
+          if (token === stageToken) activeAnims = [];
+        },
+      );
     }
     opts.onStateChange?.(true);
   }
 
-  function closeStage(silent = false) {
+  function closeStage(immediate = false) {
     if (!open) return;
+    const token = ++stageToken;
     open = false;
-    if (!silent) haptic("light");
-    if (reduced.matches) {
+    cancelActiveAnims();
+    if (!immediate) haptic("light");
+    if (immediate || reduced.matches) {
       setStageTransform(0);
+      lastDy = 0;
       document.body.classList.remove("mobile-stage-open");
       opts.onStateChange?.(false);
       return;
     }
     const startOffset = lastDy > 0 ? lastDy : 0;
+    lastDy = 0;
     setStageTransform(0);
     const anims = [nowPanel, player].map((el) =>
       el.animate(
@@ -109,7 +132,10 @@ export function setupMobileStage(opts: MobileStageOptions) {
         { duration: MOTION.t2, easing: MOTION.exit, fill: "forwards" },
       ),
     );
+    activeAnims = anims;
     Promise.all(anims.map((a) => a.finished.catch(() => {}))).then(() => {
+      if (token !== stageToken) return;
+      activeAnims = [];
       document.body.classList.remove("mobile-stage-open");
       for (const a of anims) a.cancel();
       opts.onStateChange?.(false);
@@ -133,10 +159,12 @@ export function setupMobileStage(opts: MobileStageOptions) {
     syncVinylButton();
   });
 
-  // Auto-collapse if rotated into landscape or keyboard opens.
-  window.addEventListener("resize", () => {
+  // Immediately collapse if rotated into landscape, resized to tablet, or keyboard opens.
+  const handleViewportChange = () => {
     if (open && !isPortraitPhone()) closeStage(true);
-  });
+  };
+  window.addEventListener("resize", handleViewportChange);
+  window.visualViewport?.addEventListener("resize", handleViewportChange);
 
   // Interactive swipe-down anywhere on the expanded stage (except range sliders).
   const onTouchStart = (e: TouchEvent) => {

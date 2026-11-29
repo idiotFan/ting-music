@@ -27,10 +27,72 @@ void ting_disable_page_zoom(void *pointer) {
 #endif
 }
 
+#if TARGET_OS_IPHONE
+static BOOL ting_apply_ios_appearance(
+    WKWebView *webView,
+    UIViewController *controller,
+    int dark,
+    UIColor *bg
+) {
+    webView.backgroundColor = bg;
+    webView.scrollView.backgroundColor = bg;
+    UIWindow *window = webView.window;
+    if (window == nil && controller != nil) {
+        window = controller.view.window;
+    }
+    if (window == nil) {
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if ([scene isKindOfClass:[UIWindowScene class]]) {
+                    UIWindowScene *ws = (UIWindowScene *)scene;
+                    for (UIWindow *w in ws.windows) {
+                        if (w.isKeyWindow) {
+                            window = w;
+                            break;
+                        }
+                    }
+                    if (window == nil && ws.windows.count > 0) {
+                        window = ws.windows.firstObject;
+                    }
+                    if (window != nil) break;
+                }
+            }
+        }
+    }
+    if (window != nil) {
+        window.backgroundColor = bg;
+        if (@available(iOS 13.0, *)) {
+            window.overrideUserInterfaceStyle =
+                dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        }
+    }
+    UIViewController *root = controller ?: window.rootViewController;
+    if (root != nil) {
+        root.view.backgroundColor = bg;
+        if (@available(iOS 13.0, *)) {
+            root.overrideUserInterfaceStyle =
+                dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        }
+        [root setNeedsStatusBarAppearanceUpdate];
+    }
+    if (window != nil && window.rootViewController != nil &&
+        window.rootViewController != root) {
+        window.rootViewController.view.backgroundColor = bg;
+        if (@available(iOS 13.0, *)) {
+            window.rootViewController.overrideUserInterfaceStyle =
+                dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        }
+        [window.rootViewController setNeedsStatusBarAppearanceUpdate];
+    }
+    return window != nil;
+}
+#endif
+
 // Synchronize native window chrome, background color (eliminating resize/rotation
 // white flashes), keyboard style, and iOS status bar contrast with the active theme.
 void ting_set_native_appearance(
     void *pointer,
+    void *controllerPointer,
     int dark,
     unsigned char r,
     unsigned char g,
@@ -38,39 +100,46 @@ void ting_set_native_appearance(
 ) {
     WKWebView *webView = (__bridge WKWebView *)pointer;
 #if TARGET_OS_IPHONE
+    UIViewController *controller =
+        controllerPointer ? (__bridge UIViewController *)controllerPointer : nil;
     UIColor *bg = [UIColor colorWithRed:(CGFloat)r / 255.0
                                   green:(CGFloat)g / 255.0
                                    blue:(CGFloat)b / 255.0
                                   alpha:1.0];
-    webView.backgroundColor = bg;
-    webView.scrollView.backgroundColor = bg;
-    UIWindow *window = webView.window;
-    if (window != nil) {
-        window.backgroundColor = bg;
-        if (@available(iOS 13.0, *)) {
-            window.overrideUserInterfaceStyle =
-                dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-        }
-        UIViewController *root = window.rootViewController;
-        if (root != nil) {
-            root.view.backgroundColor = bg;
-            if (@available(iOS 13.0, *)) {
-                root.overrideUserInterfaceStyle =
-                    dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    if (!ting_apply_ios_appearance(webView, controller, dark, bg)) {
+        __weak WKWebView *weakWebView = webView;
+        __weak UIViewController *weakController = controller;
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+            dispatch_get_main_queue(),
+            ^{
+                WKWebView *strongWebView = weakWebView;
+                if (strongWebView != nil) {
+                    ting_apply_ios_appearance(strongWebView, weakController, dark, bg);
+                }
             }
-            [root setNeedsStatusBarAppearanceUpdate];
-        }
+        );
     }
 #else
+    (void)controllerPointer;
     NSColor *bg = [NSColor colorWithSRGBRed:(CGFloat)r / 255.0
                                       green:(CGFloat)g / 255.0
                                        blue:(CGFloat)b / 255.0
                                       alpha:1.0];
+    NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
     NSWindow *window = webView.window;
     if (window != nil) {
         window.backgroundColor = bg;
-        NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
         window.appearance = [NSAppearance appearanceNamed:name];
+    } else {
+        __weak WKWebView *weakWebView = webView;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSWindow *w = weakWebView.window;
+            if (w != nil) {
+                w.backgroundColor = bg;
+                w.appearance = [NSAppearance appearanceNamed:name];
+            }
+        });
     }
 #endif
 }
