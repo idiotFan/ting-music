@@ -551,10 +551,11 @@ export function setupSettingsPanel(o: Options) {
   async function refreshDownloadPath() {
     if (!desktop) return;
     try {
-      const next = await invoke<string>("download_dir", {
-        pick: false,
-        reset: false,
-      });
+      const next =
+        (await invoke<string>("download_dir", {
+          pick: false,
+          reset: false,
+        })) || "";
       // Skip redundant full DOM redraw when the path is unchanged.
       if (next !== downloadPath) {
         downloadPath = next;

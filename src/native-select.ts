@@ -12,26 +12,38 @@ import { mobileDevice } from "./platform";
  * accessibility, keyboard control, and programmatic value changes work natively.
  */
 export function setupNativeSelects(): void {
-  let popover: HTMLDivElement | null = null;
+  let popover: HTMLDialogElement | null = null;
   let sheet: HTMLDialogElement | null = null;
   let activeSelect: HTMLSelectElement | null = null;
   let cleanupListeners: (() => void) | null = null;
+
+  function resolveLiveSelect(select: HTMLSelectElement): HTMLSelectElement {
+    if (select.isConnected) return select;
+    if (select.id) {
+      const fresh = document.getElementById(select.id);
+      if (fresh instanceof HTMLSelectElement) return fresh;
+    }
+    return select;
+  }
 
   function dismissPopover() {
     cleanupListeners?.();
     cleanupListeners = null;
     if (popover) {
-      popover.remove();
+      const node = popover;
       popover = null;
+      if (node.open) node.close();
+      node.remove();
     }
     activeSelect = null;
   }
 
   function applyChoice(select: HTMLSelectElement, value: string) {
-    if (select.value !== value) {
-      select.value = value;
-      select.dispatchEvent(new Event("input", { bubbles: true }));
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+    const live = resolveLiveSelect(select);
+    if (live.value !== value) {
+      live.value = value;
+      live.dispatchEvent(new Event("input", { bubbles: true }));
+      live.dispatchEvent(new Event("change", { bubbles: true }));
     }
     haptic("selection");
   }
@@ -81,7 +93,13 @@ export function setupNativeSelects(): void {
     dismissPopover();
     activeSelect = select;
 
-    const menu = document.createElement("div");
+    const hostDialog = select.closest<HTMLDialogElement>("dialog[open]");
+    const anchor = select.getBoundingClientRect();
+
+    // Using a modal <dialog> mounted on document.body keeps the menu in the
+    // browser top layer above any open modal dialog (never inert, never clipped
+    // by overflow:hidden, and never wiped by hostDialog.innerHTML redraws).
+    const menu = document.createElement("dialog");
     menu.id = "native-select-popover";
     menu.className = "native-select-popover";
     menu.setAttribute("role", "listbox");
@@ -98,13 +116,10 @@ export function setupNativeSelects(): void {
       })
       .join("");
 
-    // Mount inside any open modal <dialog> so top-layer stacking keeps it visible.
-    const hostDialog = select.closest<HTMLDialogElement>("dialog[open]");
-    const host: HTMLElement = hostDialog ?? document.body;
-    host.append(menu);
+    document.body.append(menu);
+    menu.showModal();
     popover = menu;
 
-    const anchor = select.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
     const pad = 10;
     const spaceBelow = window.innerHeight - anchor.bottom - pad;
@@ -125,16 +140,38 @@ export function setupNativeSelects(): void {
       const btn = (e.target as Element).closest<HTMLButtonElement>(
         "[data-opt-value]",
       );
-      if (!btn) return;
-      applyChoice(select, btn.dataset.optValue ?? "");
-      dismissPopover();
-      select.focus({ preventScroll: true });
+      if (btn) {
+        applyChoice(select, btn.dataset.optValue ?? "");
+        dismissPopover();
+        resolveLiveSelect(select).focus({ preventScroll: true });
+        return;
+      }
+      if (e.target === menu) {
+        const rect = menu.getBoundingClientRect();
+        const outside =
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom;
+        if (outside) dismissPopover();
+      }
     });
 
-    const onOutside = (e: Event) => {
-      const target = e.target as Node | null;
-      if (!target || menu.contains(target) || select.contains(target)) return;
+    menu.addEventListener("cancel", (e) => {
+      e.preventDefault();
       dismissPopover();
+      resolveLiveSelect(select).focus({ preventScroll: true });
+    });
+
+    const openedAt = performance.now();
+    const onOutside = (e: PointerEvent) => {
+      const rect = menu.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (!inside) dismissPopover();
     };
     const onKey = (e: KeyboardEvent) => {
       const items = Array.from(
@@ -149,7 +186,7 @@ export function setupNativeSelects(): void {
         e.preventDefault();
         e.stopPropagation();
         dismissPopover();
-        select.focus({ preventScroll: true });
+        resolveLiveSelect(select).focus({ preventScroll: true });
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
         items[(idx + 1 + items.length) % items.length].focus();
@@ -165,17 +202,22 @@ export function setupNativeSelects(): void {
       }
     };
     const onDismiss = () => dismissPopover();
+    const onScroll = (e: Event) => {
+      if (performance.now() - openedAt < 100) return;
+      if (e.target instanceof Node && menu.contains(e.target)) return;
+      dismissPopover();
+    };
 
     window.addEventListener("pointerdown", onOutside, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onDismiss);
-    window.addEventListener("scroll", onDismiss, true);
+    window.addEventListener("scroll", onScroll, true);
     hostDialog?.addEventListener("close", onDismiss);
     cleanupListeners = () => {
       window.removeEventListener("pointerdown", onOutside, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onDismiss);
-      window.removeEventListener("scroll", onDismiss, true);
+      window.removeEventListener("scroll", onScroll, true);
       hostDialog?.removeEventListener("close", onDismiss);
     };
 

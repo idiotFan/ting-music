@@ -226,6 +226,11 @@ export function setupLyrics(
   }
   box.addEventListener("wheel", browse, { passive: true });
   box.addEventListener("touchstart", browse, { passive: true });
+  // Freeze any smooth lyric scroll under a pointer press so clicking a line
+  // right as the active lyric advances never shifts the target mid-click.
+  box.addEventListener("pointerdown", () => cancelAnimationFrame(frame), {
+    passive: true,
+  });
   box.addEventListener("keydown", (e) => {
     if (
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(

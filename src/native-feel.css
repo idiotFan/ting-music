@@ -149,12 +149,17 @@ html:not(.mobile-device) .settings-body::-webkit-scrollbar-thumb:hover {
 /* ---- 3. Native Select Popover (Desktop) & Action Sheet (iOS/Mobile) ------- */
 .native-select-popover {
   position: fixed;
+  margin: 0;
+  inset: auto;
   z-index: 90;
-  display: flex;
-  flex-direction: column;
+  width: fit-content;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
   gap: 2px;
   padding: 5px;
   border-radius: 12px;
+  color: var(--ink);
   background: color-mix(in srgb, var(--surface) 97%, var(--bg));
   border: 1px solid color-mix(in srgb, var(--ink) 12%, var(--line));
   box-shadow:
@@ -163,6 +168,15 @@ html:not(.mobile-device) .settings-body::-webkit-scrollbar-thumb:hover {
     inset 0 1px 0 var(--bevel-light);
   transform-origin: top left;
   animation: native-pop-in 130ms var(--e-enter) both;
+}
+.native-select-popover[open] {
+  display: flex;
+  flex-direction: column;
+}
+.native-select-popover::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 @keyframes native-pop-in {

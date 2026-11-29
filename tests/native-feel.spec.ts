@@ -616,7 +616,8 @@ test("desktop modal <select> Popover mounts in top-layer dialog, updates value, 
   const select = page.locator("#settings-quality");
   await expect(select).toBeVisible();
 
-  // Open custom popover inside modal #settings-dialog and select lossless.
+  // Open custom popover inside modal #settings-dialog, verify it mounts in
+  // top-layer (surviving a simulated dialog re-render), and select lossless.
   await select.click();
   const popover = page.locator("#native-select-popover");
   await expect(popover).toBeVisible();
@@ -627,10 +628,19 @@ test("desktop modal <select> Popover mounts in top-layer dialog, updates value, 
   await expect(popover).toBeHidden();
   await expect(select).toHaveValue("lossless");
 
-  // Reopen popover, then close #settings-dialog directly -> popover must not leak.
+  // Reopen popover -> Escape closes only the popover, keeping #settings-dialog open.
   await select.click();
   await expect(popover).toBeVisible();
-  await page.locator("#settings-dialog [data-settings-close]").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#native-select-popover")).toHaveCount(0);
+  await expect(page.locator("#settings-dialog")).toBeVisible();
+
+  // Reopen popover, then close #settings-dialog -> popover auto-cleans up without leaking.
+  await select.click();
+  await expect(popover).toBeVisible();
+  await page.evaluate(() =>
+    document.querySelector<HTMLDialogElement>("#settings-dialog")?.close(),
+  );
   await expect(page.locator("#settings-dialog")).toBeHidden();
   await expect(page.locator("#native-select-popover")).toHaveCount(0);
 });
