@@ -36,6 +36,11 @@ def repack(image, tool, work):
     removed = wayland(appdir)
     for lib in removed:
         lib.unlink()
+    # Newer appimagetool builds reject 0700/0770 entries extracted from AppDirs.
+    subprocess.run(['chmod', '-R', 'a+rX', str(appdir)], check=True)
+    apprun = appdir / 'AppRun'
+    if apprun.exists():
+        subprocess.run(['chmod', 'a+rx', str(apprun)], check=True)
     out = work / image.name
     subprocess.run([str(tool), '--no-appstream', str(appdir), str(out)], check=True,
                    env={**os.environ, 'ARCH': ARCH}, stdout=subprocess.DEVNULL)

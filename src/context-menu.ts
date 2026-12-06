@@ -220,7 +220,7 @@ export function openContextMenu(
     }
   };
   const onScroll = (e: Event) => {
-    if (performance.now() - openedAt < 60) return;
+    if (performance.now() - openedAt < 250) return;
     if (e.target instanceof Node && menu.contains(e.target)) return;
     closeContextMenu();
   };
