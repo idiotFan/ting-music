@@ -402,7 +402,7 @@ if (isTauri() && platform.mac)
 $("#app").innerHTML = `
 <header class="app-header" data-tauri-drag-region><button type="button" class="brand" aria-label="听 首页"><span class="brand-mark">听</span><strong>Ting</strong></button><span class="app-caption" data-tauri-drag-region>音乐，简单一点。</span><button id="sync-button" class="icon-button" aria-label="歌单同步" title="歌单同步">${icon("Cloud")}</button><button id="downloads-button" class="icon-button downloads-button" aria-label="下载队列" title="下载队列" hidden>${icon("Download")}<span class="downloads-count"></span></button><button id="theme-button" class="icon-button" aria-label="切换主题" title="主题配色">${icon("Palette")}</button><button id="settings-button" class="icon-button" aria-label="设置" title="设置">${icon("Settings")}</button><button id="account-button" class="account-button" aria-label="登录网易云"><span class="avatar">听</span><span id="account-name">登录</span></button></header>
 <section class="now-panel" aria-label="正在播放"><div class="now-card"><div id="now-cover" class="now-cover"><span class="fallback-cover">${icon("Music2")}</span></div><div class="now-heading"><span class="now-eq" aria-hidden="true"><i></i><i></i><i></i></span><h3 id="now-name">选一首喜欢的歌</h3><p id="now-artist">搜索音乐，或打开你的歌单</p><div class="track-tag" id="track-tag">等待播放</div></div><button id="download-current" class="icon-button" aria-label="下载当前歌曲最高可用音质" title="下载当前歌曲最高可用音质" disabled>${icon("Download")}</button><button id="now-fav" class="icon-button" aria-label="收藏当前歌曲" disabled>${icon("Heart")}</button></div></section>
-<section class="player" aria-label="播放控制"><div class="transport"><div class="timeline"><span id="elapsed">0:00</span><input id="seek" aria-label="播放进度" type="range" min="0" max="100" value="0" step="0.1" disabled/><span id="duration">0:00</span></div><div class="transport-buttons"><button id="repeat" class="icon-button mode-button" aria-label="播放模式：顺序播放" title="切换播放模式">${icon("ListOrdered")}</button><button id="previous" class="icon-button" aria-label="上一首">${icon("SkipBack")}</button><button id="toggle" class="play-toggle" aria-label="播放">${icon("Play")}</button><button id="next" class="icon-button" aria-label="下一首">${icon("SkipForward")}</button><button id="lyrics-toggle" class="icon-button lyrics-toggle" aria-label="显示歌词" aria-expanded="false" aria-controls="lyrics-panel">词</button></div></div><div class="player-options"><div class="volume"><button id="mute" class="icon-button" aria-label="静音">${icon("Volume2")}</button><input id="volume" aria-label="音量" type="range" min="0" max="1" value="0.7" step="0.01"/></div><span id="mode-label">顺序播放</span><button id="sound-button" class="icon-button" aria-label="音效与睡眠定时" title="音效与睡眠定时">${icon("SlidersHorizontal")}</button><select id="quality" aria-label="播放音质">${Object.entries(
+<section class="player" aria-label="播放控制"><div class="transport"><div class="timeline"><span id="elapsed">0:00</span><input id="seek" aria-label="播放进度" type="range" min="0" max="100" value="0" step="0.1" disabled/><span id="duration">0:00</span></div><div class="transport-buttons"><button id="repeat" class="icon-button mode-button" aria-label="播放模式：列表循环" title="切换播放模式">${icon("Repeat")}</button><button id="previous" class="icon-button" aria-label="上一首">${icon("SkipBack")}</button><button id="toggle" class="play-toggle" aria-label="播放">${icon("Play")}</button><button id="next" class="icon-button" aria-label="下一首">${icon("SkipForward")}</button><button id="lyrics-toggle" class="icon-button lyrics-toggle" aria-label="显示歌词" aria-expanded="false" aria-controls="lyrics-panel">词</button></div></div><div class="player-options"><div class="volume"><button id="mute" class="icon-button" aria-label="静音">${icon("Volume2")}</button><input id="volume" aria-label="音量" type="range" min="0" max="1" value="0.7" step="0.01"/></div><span id="mode-label">列表循环</span><button id="sound-button" class="icon-button" aria-label="音效与睡眠定时" title="音效与睡眠定时">${icon("SlidersHorizontal")}</button><select id="quality" aria-label="播放音质">${Object.entries(
   qualityNames,
 )
   .map(([value, label]) => `<option value="${value}">${label}</option>`)
@@ -1909,6 +1909,45 @@ function renderLyrics(markup: string) {
     animateContent(box, { distance: 0, duration: MOTION.t3, from: 0.55 });
 }
 let preparingPlayback = false;
+let currentPlayAutomatic = false;
+let autoSkipFailures = 0;
+let autoSkippedSerial = 0;
+let autoSkipTimer = 0;
+
+function cancelAutoSkip() {
+  clearTimeout(autoSkipTimer);
+  autoSkipTimer = 0;
+}
+
+function tryAutoSkip(
+  serial: number,
+  song: Song,
+): "skipped" | "exhausted" | "none" {
+  if (
+    serial !== playSerial ||
+    !currentPlayAutomatic ||
+    playbackMode === "repeat" ||
+    playbackQueue.songs.length <= 1
+  )
+    return "none";
+  if (autoSkippedSerial === serial) return "skipped";
+  const maxSkips = Math.min(playbackQueue.songs.length - 1, 8);
+  if (autoSkipFailures >= maxSkips) {
+    autoSkipFailures = 0;
+    toast("连续多首歌曲无法播放，已暂停");
+    return "exhausted";
+  }
+  autoSkippedSerial = serial;
+  autoSkipFailures++;
+  toast(`「${song.name}」无法播放，已自动跳至下一首`);
+  cancelAutoSkip();
+  autoSkipTimer = window.setTimeout(() => {
+    autoSkipTimer = 0;
+    if (serial === playSerial) skip(1, true);
+  }, 150);
+  return "skipped";
+}
+
 async function play(
   song: Song,
   replaceQueue?: Song[],
@@ -1917,8 +1956,12 @@ async function play(
   fromHistory = false,
   playlistContext?: Playlist,
   preserveNavigation = false,
+  automatic = false,
 ) {
   const serial = ++playSerial;
+  cancelAutoSkip();
+  currentPlayAutomatic = automatic;
+  if (!automatic) autoSkipFailures = 0;
   resumeAfterLoad = shouldResume;
   preparingPlayback = true;
   // A crossfade already set the incoming fade; anything else starts at full
@@ -1993,9 +2036,10 @@ async function play(
       const fresh = localByKey(songKey(song));
       url = fresh?.localUrl;
       if (!url) {
-        toast("本地文件已不存在，无法播放");
         $("#track-tag").textContent = "文件丢失";
         preparingPlayback = false;
+        if (tryAutoSkip(serial, song) === "none")
+          toast("本地文件已不存在，无法播放");
         return;
       }
     }
@@ -2099,7 +2143,8 @@ async function play(
       renderLyrics(
         '<p class="lyric-placeholder">可以换一首歌，<br>或导入本地音频。</p>',
       );
-    toast(e instanceof Error ? e.message : String(e));
+    if (tryAutoSkip(serial, song) === "none")
+      toast(e instanceof Error ? e.message : String(e));
   } finally {
     if (serial === playSerial) {
       preparingPlayback = false;
@@ -2114,7 +2159,16 @@ function skip(delta: number, automatic = false, shouldResume = true) {
   const next = playbackQueue.next(delta, playbackMode, automatic);
   if (next?.restart) audio.currentTime = 0;
   else if (next?.song)
-    void play(next.song, undefined, 0, shouldResume, next.fromHistory);
+    void play(
+      next.song,
+      undefined,
+      0,
+      shouldResume,
+      next.fromHistory,
+      undefined,
+      false,
+      automatic,
+    );
   else updateTransport();
 }
 function syncAudioLoop() {
@@ -2126,12 +2180,12 @@ function syncAudioLoop() {
 }
 function renderPlaybackMode() {
   const names = {
-    sequence: "顺序播放",
+    sequence: "列表循环",
     shuffle: "随机播放",
     repeat: "单曲循环",
   };
   const icons = {
-    sequence: "ListOrdered",
+    sequence: "Repeat",
     shuffle: "Shuffle",
     repeat: "Repeat1",
   };
@@ -2154,6 +2208,7 @@ function renderPlaybackMode() {
 }
 
 function toggle() {
+  cancelAutoSkip();
   if (!current) {
     if (list().length) playSelection(list()[0]);
     return;
@@ -2781,6 +2836,8 @@ $("#repeat").onclick = () => {
         ? "repeat"
         : "sequence";
   playbackQueue.resetShuffle();
+  prefetchKey = "";
+  autoSkipFailures = 0;
   if (!writeSetting("ting.playbackMode", playbackMode))
     toast("播放模式未保存，本地存储不可用");
   renderPlaybackMode();
@@ -2818,6 +2875,7 @@ seekSlider.addEventListener("pointerup", finishSeek);
 seekSlider.addEventListener("pointercancel", finishSeek);
 seekSlider.addEventListener("lostpointercapture", finishSeek);
 audio.addEventListener("playing", () => {
+  autoSkipFailures = 0;
   if (current && historySerial !== playSerial) {
     historySerial = playSerial;
     recordHistory(current);
@@ -2938,6 +2996,7 @@ audio.addEventListener("timeupdate", () => {
   }
 });
 async function prefetchNext() {
+  if (playbackMode === "repeat" && audio.loop) return;
   const next = playbackQueue.peek(1, playbackMode, true);
   const song = next?.song;
   if (!song || next.restart) return;
@@ -2991,7 +3050,9 @@ audio.addEventListener("error", () => {
     audio.pause();
     updateTransport();
     $("#track-tag").textContent = "音频加载失败";
-    toast("音频加载失败，可能已过期或格式不受支持；重新选择歌曲可重试。");
+    const outcome = current ? tryAutoSkip(playSerial, current) : "none";
+    if (outcome === "none")
+      toast("音频加载失败，可能已过期或格式不受支持；重新选择歌曲可重试。");
   }
 });
 window.addEventListener("offline", () => toast("网络已断开，本地音乐仍可播放"));

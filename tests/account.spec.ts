@@ -123,7 +123,12 @@ async function setup(
               nextOffset: args.offset === 0 ? 2 : 3,
               name: "我的私人歌单",
             };
-          if (cmd === "song_url")
+          if (cmd === "song_url") {
+            if (
+              Array.isArray(w.__failSongIds) &&
+              w.__failSongIds.includes(args.id)
+            )
+              throw new Error("版权受限，暂无音源");
             return {
               url,
               trial: false,
@@ -133,6 +138,7 @@ async function setup(
               requestedLevel: args.level,
               format: "wav",
             };
+          }
           if (cmd === "song_lyric") {
             if (w.__lyricDelay)
               await new Promise((r) => setTimeout(r, w.__lyricDelay));
@@ -347,6 +353,38 @@ test("shuffle traverses the queue without repeats, follows history and advances 
   await expect(page.locator("#elapsed")).toHaveText("0:00", { timeout: 5000 });
   await expect(page.locator("#now-name")).toHaveText(first!);
   await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "暂停");
+  await page.locator("#repeat").click();
+  await expect(page.locator("#mode-label")).toHaveText("列表循环");
+});
+
+test("list loop wraps back to first track on end and auto-skips failed tracks only during automatic advance", async ({
+  page,
+}) => {
+  await setup(page);
+  await expect(page.locator("#mode-label")).toHaveText("列表循环");
+  // Play the last track in the 3-song queue and let it end naturally.
+  await page.locator('[data-song="netease:3"]').dblclick();
+  await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "暂停");
+  await expect(page.locator("#duration")).toHaveText("0:20");
+  await page.locator("#seek").fill("19.8");
+  await expect(page.locator("#now-name")).toHaveText("我的歌曲 1", {
+    timeout: 10000,
+  });
+  await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "暂停");
+  // Make track 2 fail; automatic advance from track 1 must skip track 2 and land on track 3.
+  await page.evaluate(() => {
+    (window as any).__failSongIds = [2];
+  });
+  await expect(page.locator("#duration")).toHaveText("0:20");
+  await page.locator("#seek").fill("19.8");
+  await expect(page.locator("#now-name")).toHaveText("我的歌曲 3", {
+    timeout: 10000,
+  });
+  await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "暂停");
+  // Manual click on a failing track still stops and reports the error.
+  await page.locator('[data-song="netease:2"]').dblclick();
+  await expect(page.locator("#track-tag")).toHaveText("播放未成功");
+  await expect(page.locator("#now-name")).toHaveText("我的歌曲 2");
 });
 
 test("smallest window has usable controls, list, lyrics and intact QR", async ({

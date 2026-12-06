@@ -30,11 +30,12 @@ test("removed current item keeps a stable successor through additional removals"
   assert.equal(state.next(1, "shuffle", true), undefined);
 });
 
-test("removing last playing item ends sequence but manual next can wrap", () => {
+test("list loop wraps from last item back to first, even when removing last playing item", () => {
   const state = new PlaybackQueue(songs);
   state.start(songs[3]);
+  assert.equal(state.next(1, "sequence", true).song.id, 1);
   state.remove("netease:4");
-  assert.equal(state.next(1, "sequence", true), undefined);
+  assert.equal(state.next(1, "sequence", true).song.id, 1);
   assert.equal(state.next(1, "sequence").song.id, 1);
 });
 
@@ -109,5 +110,27 @@ test("move reorders and clear keeps only the playing song", () => {
     state.songs.map((s) => s.id),
     [2],
   );
+  assert.equal(state.next(1, "sequence", true).song.id, 2);
+  state.remove("netease:2");
   assert.equal(state.next(1, "sequence", true), undefined);
+});
+
+test("appending paged songs mixes them into an active shuffle bag without breaking peek", () => {
+  const state = new PlaybackQueue(songs.slice(0, 2));
+  state.start(songs[0]);
+  const promised = state.peek(1, "shuffle", true);
+  assert.equal(promised.song.id, 2);
+  state.append(songs.slice(2));
+  // First draw still honours what peek() promised for prefetching.
+  const first = state.next(1, "shuffle", true);
+  assert.equal(first.song.id, 2);
+  state.start(first.song, first);
+  // Remaining draws in this cycle include the appended tracks.
+  const seen = new Set([1, 2]);
+  for (let i = 0; i < 2; i++) {
+    const next = state.next(1, "shuffle", true);
+    seen.add(next.song.id);
+    state.start(next.song, next);
+  }
+  assert.deepEqual([...seen].sort(), [1, 2, 3, 4]);
 });

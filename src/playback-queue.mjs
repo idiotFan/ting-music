@@ -21,7 +21,27 @@ export class PlaybackQueue {
   }
 
   append(songs) {
-    this.songs = uniqueSongs([...this.songs, ...songs]);
+    const existing = new Set(this.songs.map(songKey));
+    const added = uniqueSongs(songs).filter((s) => !existing.has(songKey(s)));
+    if (!added.length) return;
+    this.songs = [...this.songs, ...added];
+    // Mix newly appended tracks (e.g. paged playlists) into an active shuffle
+    // bag while keeping the already-peeked head intact for prefetching.
+    if (this.shuffleBag.length) {
+      const [head, ...rest] = this.shuffleBag;
+      const addedKeys = added
+        .map(songKey)
+        .filter((k) => k !== this.currentKey && k !== head);
+      if (addedKeys.length) {
+        this.shuffleBag = [
+          head,
+          ...shuffledIds(
+            [...rest.filter((k) => k !== head), ...addedKeys],
+            this.currentKey,
+          ),
+        ];
+      }
+    }
   }
 
   start(song, { fromHistory = false } = {}) {
@@ -144,10 +164,10 @@ export class PlaybackQueue {
           : delta > 0
             ? 0
             : this.songs.length - 1;
-    if (automatic && (nextIndex < 0 || nextIndex >= this.songs.length))
-      return undefined;
+    const wrapped =
+      ((nextIndex % this.songs.length) + this.songs.length) % this.songs.length;
     return {
-      song: this.songs[(nextIndex + this.songs.length) % this.songs.length],
+      song: this.songs[wrapped],
       fromHistory: false,
     };
   }

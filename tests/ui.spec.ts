@@ -115,9 +115,10 @@ test("local audio plays offline, seeks, pauses, skips and ends without errors", 
   await page.locator("#next").click();
   await expect(page.locator("#now-name")).toHaveText("离线测试 B");
   await page.locator("#seek").fill("7.8");
-  await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "播放", {
+  await expect(page.locator("#now-name")).toHaveText("离线测试 A", {
     timeout: 5000,
   });
+  await expect(page.locator("#toggle")).toHaveAttribute("aria-label", "暂停");
   expect(errors).toEqual([]);
   await page.screenshot({ path: "work/ui-local.png" });
 });

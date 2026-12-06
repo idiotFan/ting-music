@@ -1,3 +1,12 @@
+## 1.1.7 3 态循环播放与自动跳过失败曲目 · 2026-12-06
+
+公开版本 1.1.7，Apple 构建号 1010701，Android versionCode 1001007。
+
+- **3 态循环播放模式**：原「顺序播放 / 随机播放 / 单曲循环」三态升级为 **「列表循环 / 随机播放 / 单曲循环」**（默认列表循环，沿用 `ting.playbackMode` 的 `sequence` / `shuffle` / `repeat` 持久化值保持老配置与备份兼容；列表循环图标切换为 `Repeat`）。`src/playback-queue.mjs` 中列表模式自然播完最后一首时自动取模回到队首继续循环（包括移除正在播放的最后一首后），单曲循环仍由 `audio.loop` 驱动且跳过无意义的下一首预取，睡眠定时「本曲播完后停止」仍优先停止。
+- **随机循环加固与自动跳过不可播曲目**：`PlaybackQueue.append()` 在分页歌单后台补齐时将新歌曲混洗进当前活跃 `shuffleBag`（保留已 `peek()` / 预取的队首不破坏承诺）；`src/main.ts` 在自动连播（`ended` / 淡入淡出）遇到音源获取失败、本地文件丢失或 `<audio>` 报错时自动跳至下一首，并设连续失败上限（`min(队列长度 - 1, 8)`）防止死循环，同时对同一次 `playSerial` 的异常与 `error` 事件去重；用户主动点击播放失败仍停在原地报错提示。
+- **本机验证（macOS Apple Silicon，自动化模拟）**：全部已跟踪前端文件 Prettier 格式检查通过、`npm run build`（TypeScript + Vite）通过、Node 模型测试 38/38 通过（新增分页 `append` 混洗与列表循环用例）、Playwright 全量浏览器回归 210/210 全部通过（新增列表循环绕回与自动跳坏曲/手动报错隔离用例，并更新离线本地音频循环用例）、Rust `cargo test --locked` 71 通过 / 0 失败 / 10 项联网用例忽略、`scripts/infrastructure-test.py` 5/5 通过、`npm run check:release`（`1.1.7` 版本元数据一致性）通过。
+- **未实机**：本次完成本机自动化验证，物理 macOS / Windows / Linux / iOS / Android 真机操作待安装后验收，多平台签名安装包由 GitHub Actions CI 构建。
+
 ## 1.1.6 桌面端原生悬浮右键菜单 · 2026-11-29
 
 公开版本 1.1.6，Apple 构建号 1010601，Android versionCode 1001006。
